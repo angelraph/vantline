@@ -1,0 +1,19 @@
+[toolchain]
+anchor_version = "0.31.1"
+
+[features]
+resolution = true
+skip-lint = false
+
+[programs.localnet]
+scorefeed = "5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3"
+
+[programs.devnet]
+scorefeed = "5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3"
+
+[provider]
+cluster = "devnet"
+wallet = "~/.config/solana/id.json"
+
+[scripts]
+test = "echo use pnpm test in tests/"
