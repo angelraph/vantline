@@ -5,7 +5,7 @@ import { LandingDemo } from "@/components/LandingDemo";
 import { LiveTile } from "@/components/MarketRow";
 import { CountUp, LiveDot, Reveal, TeamBadge, homeProbBps, statusText } from "@/components/ui";
 import type { GameView } from "@/lib/types";
-import { pct } from "@/lib/format";
+import { MAINNET_STATUS, pct } from "@/lib/format";
 
 export default function Landing() {
   const { data } = useGames();
@@ -35,7 +35,7 @@ export default function Landing() {
             </p>
             <div className="rise mt-8 flex flex-wrap gap-3" style={{ animationDelay: "240ms" }}>
               <Link href="/markets" className="rounded-xl bg-brand-grad px-6 py-3.5 text-[15px] font-bold text-white shadow-lg shadow-brand/30 transition hover:brightness-110">Open live markets</Link>
-              <Link href="/how-it-works" className="rounded-xl border border-line-2 bg-panel/70 px-6 py-3.5 text-[15px] font-bold hover:border-brand/60">See how it works</Link>
+              <Link href="/rewind" className="rounded-xl border border-line-2 bg-panel/70 px-6 py-3.5 text-[15px] font-bold hover:border-brand/60">Play a 5-minute Rewind</Link>
             </div>
             <div className="rise mt-10 flex flex-wrap gap-x-8 gap-y-3 text-[13px]" style={{ animationDelay: "320ms" }}>
               <Stat k="Settles in" v="seconds" />
@@ -249,7 +249,7 @@ const FLOW = [
 ];
 
 const TEASER = [
-  { q: "Do I need a wallet or money to try it?", a: "You don't need money. On devnet Vantline makes a test wallet in your browser and funds it with test USDC, so there is nothing to install. You can also connect your own Phantom or Solflare. Mainnet needs your own wallet and real USDC, and no markets are open there yet." },
+  { q: "Do I need a wallet or money to try it?", a: "You don't need money. On devnet Vantline makes a test wallet in your browser and funds it with test USDC, so there is nothing to install. You can also connect your own Phantom or Solflare. " + MAINNET_STATUS },
   { q: "Where do the prices come from?", a: "From the pm-AMM, a pool designed by Paradigm for outcomes that move like a running score. Our model estimates the fair win probability from the score, the clock and the pregame line, and the pool is kept there after every score." },
   { q: "How is the winner decided?", a: "The final score has to match across two independent sources before it is written on-chain. After a 30-minute window for corrections, the market settles and winners claim $1 per share." },
 ];

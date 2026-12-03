@@ -1,10 +1,11 @@
 import "server-only";
+import { createPublicKey, verify } from "node:crypto";
 import { Connection, PublicKey } from "@solana/web3.js";
 import { BorshAccountsCoder, BorshEventCoder } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { getClusterConfig, type Cluster } from "@vantline/config";
 import {
-  ALL_SPORTS, LEAGUES, homeWinProb, isSoccer, phi, phiInv, poolGameId, poolProblem, pregameHomeProb, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, sportFromCode, type Sport,
+  ALL_SPORTS, LEAGUES, homeWinProb, isSoccer, parseMemo, phi, phiInv, poolGameId, poolProblem, pregameHomeProb, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, sportFromCode, type ParsedMemo, type Sport,
 } from "@vantline/model";
 import idl from "@vantline/config/idl/scorefeed.json";
 import { marketState } from "../pm-amm-helpers";
@@ -68,6 +69,14 @@ export interface GameView {
   pools?: PoolView[];
 }
 
+/** Whether a memo record carries a valid signature by `wallet` (see packages/model/src/memo). */
+export function signedBy(m: ParsedMemo, wallet: string): boolean {
+  if (!m.sig) return false;
+  // Node takes raw ed25519 public keys in an SPKI wrapper, which is this fixed prefix plus the 32 bytes.
+  const key = createPublicKey({ key: Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), new PublicKey(wallet).toBuffer()]), format: "der", type: "spki" });
+  return verify(null, Buffer.from(m.body, "utf8"), key, Buffer.from(m.sig, "base64"));
+}
+
 const coder = new BorshAccountsCoder(idl as any);
 const events = new BorshEventCoder(idl as any);
 
@@ -83,7 +92,7 @@ function camel<T = any>(o: Record<string, unknown>): T {
 // ---------- tiny TTL cache (shared by all requests in this server instance) ----------
 const cache = new Map<string, { at: number; v: unknown }>();
 const inflight = new Map<string, Promise<unknown>>();
-async function cached<T>(key: string, ttlMs: number, f: () => Promise<T>): Promise<T> {
+export async function cached<T>(key: string, ttlMs: number, f: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.v as T;
   const running = inflight.get(key);
@@ -200,7 +209,7 @@ async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
 }
 
 // ---------- chain ----------
-function conn(cluster: Cluster) {
+export function conn(cluster: Cluster) {
   return new Connection(getClusterConfig(cluster).rpc, "confirmed");
 }
 
@@ -418,6 +427,8 @@ export interface HistoryItem {
   sig: string;
   ts: number;
   kind: "created" | "score" | "final" | "market" | "other";
+  /** The keeper's signature inside the record. */
+  memoSig?: string;
   seq?: number;
   period?: number;
   clockMs?: number;
@@ -434,19 +445,15 @@ const histComplete = new Set<string>();
 /** Until when to leave old-transaction lookups alone, after the RPC turned one down. */
 let backfillPausedUntil = 0;
 
-function fromMemo(sig: string, ts: number, memo: string | null | undefined): HistoryItem | null {
-  if (!memo) return null;
-  const at = memo.indexOf("vantline:{");
-  if (at < 0) return null;
-  let j: any;
-  try {
-    const body = memo.slice(at + "vantline:".length);
-    j = JSON.parse(body.slice(0, body.lastIndexOf("}") + 1));
-  } catch {
-    return null;
-  }
+/** Records from before this moment were written unsigned. Later ones count only with the keeper's signature. */
+const SIGNED_SINCE = 1796338800;
+
+function fromMemo(sig: string, ts: number, memo: string | null | undefined, keeper: string): HistoryItem | null {
+  const parsed = parseMemo(memo);
+  if (!parsed || (ts >= SIGNED_SINCE && !signedBy(parsed, keeper))) return null;
+  const j = parsed.record;
   if (j.v !== 2) return null;
-  const item: HistoryItem = { sig, ts, kind: j.final ? "final" : "score", seq: num(j.seq), homeScore: num(j.h), awayScore: num(j.a), sources: num(j.src) };
+  const item: HistoryItem = { sig, ts, memoSig: parsed.sig, kind: j.final ? "final" : "score", seq: num(j.seq), homeScore: num(j.h), awayScore: num(j.a), sources: num(j.src) };
   if (j.final) item.fairBps = item.homeScore! > item.awayScore! ? 10_000 : 0;
   else Object.assign(item, { period: num(j.p), clockMs: num(j.c), fairBps: num(j.f) });
   if (j.shield) item.shield = { dir: j.dir, in: num(j.in), pb: num(j.pb), pa: num(j.pa), fair: num(j.fair), cap: num(j.cap) };
@@ -488,13 +495,16 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string, ttlMs = 
     const known = histStore.get(gamePdaStr) ?? new Map<string, HistoryItem>();
     histStore.set(gamePdaStr, known);
     // Only fetch transactions we haven't parsed before (public RPCs rate-limit getTransaction).
-    const fresh = sigs.filter((s) => !s.err && !known.has(s.signature));
+    // Oldest first, so a copy of a record never replaces the original.
+    const copies = new Set([...known.values()].map((x) => x.memoSig).filter(Boolean));
+    const fresh = sigs.filter((s) => !s.err && !known.has(s.signature)).reverse();
     // v2 keeper memos carry the whole update, and getSignaturesForAddress returns memo text,
     // so most of the history comes from this one call.
     const rest: typeof fresh = [];
     for (const s of fresh) {
-      const item = fromMemo(s.signature, s.blockTime ?? 0, s.memo);
-      if (item) known.set(s.signature, item);
+      const item = fromMemo(s.signature, s.blockTime ?? 0, s.memo, cfg.keeper);
+      if (item?.memoSig && copies.has(item.memoSig)) known.set(s.signature, { sig: s.signature, ts: s.blockTime ?? 0, kind: "other" });
+      else if (item) (known.set(s.signature, item), copies.add(item.memoSig));
       else rest.push(s);
     }
     // Older or non-memo transactions (game creation, market link): a few per call, best effort.
@@ -511,6 +521,8 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string, ttlMs = 
         txs.forEach((tx, j) => {
           if (!tx) return;
           const sig = batch[j].signature;
+          // Anyone can mention this account in a transaction. Only the keeper's own are records.
+          if (tx.transaction.message.staticAccountKeys[0]?.toBase58() !== getClusterConfig(cfg.scoreFeedCluster).keeper) return void known.set(sig, { sig, ts: batch[j].blockTime ?? 0, kind: "other" });
           known.set(sig, fromLogs(sig, batch[j].blockTime ?? 0, tx.meta?.logMessages ?? []));
         });
       }

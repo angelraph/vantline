@@ -21,6 +21,7 @@ export function Logo({ size = 30 }: { size?: number }) {
 
 export const NAV = [
   { href: "/markets", label: "Markets" },
+  { href: "/rewind", label: "Rewind" },
   { href: "/scores", label: "Live scores" },
   { href: "/bets", label: "My bets" },
   { href: "/stats", label: "Stats" },

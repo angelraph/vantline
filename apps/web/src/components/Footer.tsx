@@ -8,6 +8,7 @@ export const FOOTER_LINKS: { title: string; links: { href: string; label: string
     title: "Product",
     links: [
       { href: "/markets", label: "Markets" },
+      { href: "/rewind", label: "Rewind" },
       { href: "/scores", label: "Live scores" },
       { href: "/bets", label: "My bets" },
       { href: "/liquidity", label: "Provide liquidity" },

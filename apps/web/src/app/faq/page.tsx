@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { isValidElement, useMemo, useState } from "react";
 import { PageShell } from "@/components/PageShell";
+import { MAINNET_STATUS } from "@/lib/format";
 
 type QA = { q: string; a: React.ReactNode };
 const SECTIONS: { title: string; items: QA[] }[] = [
@@ -10,8 +11,9 @@ const SECTIONS: { title: string; items: QA[] }[] = [
     items: [
       { q: "What is Vantline?", a: "A place to trade live games. Every game gets a market where you buy the team you think will win. The price is the market's view of that team's chances, and it moves with every score until the final buzzer." },
       { q: "Do I need money or a wallet to try it?", a: "You don't need money. On devnet Vantline makes a test wallet in your browser and funds it with test USDC, which has no real value. There is nothing to install and no sign-up. Funding usually takes a few seconds; if the faucet is busy, try again. To use your own wallet on devnet, tap \"Use my wallet\" and connect Phantom or Solflare. Mainnet always needs your own wallet." },
-      { q: "What's the difference between devnet and mainnet?", a: "Devnet is Solana's test network. It's where Vantline's markets run today, with test money. Mainnet uses real USDC from your own wallet, and no Vantline markets are open there yet. The switch is in the header, and mainnet always asks you to confirm before you change over." },
+      { q: "What's the difference between devnet and mainnet?", a: "Devnet is Solana's test network, where every market runs with test money. " + MAINNET_STATUS + " The switch is in the header, and mainnet always asks you to confirm before you change over." },
       { q: "Which sports are covered?", a: "The NBA, the NFL and soccer: the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. NBA and NFL markets open automatically before each game. A soccer match gets one when both score sources list it and it has published odds." },
+      { q: "What is Rewind?", a: <>The last eight minutes of a real NBA game, played back as a live market in five minutes, with the teams hidden until the end. You can start a round at any time on the <Link href="/rewind" className="font-semibold text-[#c4b0ff]">Rewind page</Link>. The game already happened and our keeper knows the result, so Rewind only ever uses test money.</> },
       { q: "Is there an app?", a: "The site works like an app on your phone. In Safari or Chrome, use \"Add to Home Screen\" to get a full-screen icon." },
     ],
   },
@@ -21,7 +23,7 @@ const SECTIONS: { title: string; items: QA[] }[] = [
       { q: "How do prices work?", a: "Prices run from 1¢ to 99¢. A team at 64¢ has about a 64% chance of winning by the market's estimate. If you buy at 64¢ and they win, each share pays $1.00, so you make 36¢ a share. If they lose, the share is worth nothing." },
       { q: "Can I cash out before the game ends?", a: "Yes, at any second while the market is open. Open the game, go to Cash out, and you'll see what your shares are worth right now. You can take profit after a run or cut a loss before it gets worse." },
       { q: "What are the fees?", a: "There's a 2% fee on trades between USDC and team shares, built into the price you're quoted. Half goes to the pm-AMM protocol and half to the market creator, which is Vantline's own liquidity. Swapping one team's shares for the other's is free, and so is claiming winnings." },
-      { q: "Why did the price jump right after a score?", a: "That's the score shield. When a score is verified, the same transaction moves the pool to the new fair price. That leaves no gap between the recorded score and the price for a faster trader to use." },
+      { q: "Why did the price jump right after a score?", a: "That's the score shield. When a score is verified, the same transaction moves the pool to the new fair price. That closes the gap a faster trader would use. If the keeper is short of shares, the move is partial and the next update finishes it." },
       { q: "What's slippage?", a: "Bigger trades move the price more. The ticket shows your average price and the number of shares before you confirm. If the price moves too far while your trade is in flight, the trade is cancelled and nothing is spent." },
       { q: "Does overtime count?", a: "In the NBA and NFL, yes: those markets settle on the final result, including overtime. Soccer markets settle on 90 minutes plus stoppage time, without extra time or penalties." },
       { q: "What happens if a soccer match is drawn?", a: "Each soccer market asks one question: will the home team win? One side pays if they do. The other side pays if the match is drawn or the away team wins, and it is labelled that way, for example \"LIV or draw\"." },

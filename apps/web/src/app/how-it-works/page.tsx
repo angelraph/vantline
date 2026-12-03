@@ -8,7 +8,7 @@ const STEPS = [
   {
     n: "01",
     title: "A market opens before tip-off",
-    body: "Ninety minutes before each game, the keeper creates a pm-AMM market and seeds it at the pregame line. If the home team is a 6.5-point favourite, the market opens near 72%, not 50%.",
+    body: "Before each game (90 minutes ahead in the NBA, about a day in the NFL and soccer), the keeper creates a pm-AMM market and seeds it at the pregame line. If the home team is a 6.5-point favourite, the market opens near 72%, not 50%.",
   },
   {
     n: "02",
@@ -66,17 +66,17 @@ export default function HowItWorks() {
             Every in-play market has the same weak point. A basket happens, the pool still shows the old price for a few seconds, and fast traders buy the side that just became more likely. That profit comes straight out of the liquidity providers&apos; pockets. On most venues it is large enough to make in-play liquidity unprofitable.
           </p>
           <p>
-            Vantline closes that window. The transaction that records the score also moves the pool to the new fair price, using free YES↔NO swaps from the keeper&apos;s inventory. There is no stale price to trade. The amount a sniper would have taken is logged in a memo with the transaction, so anyone can add up how much value the shield has kept for LPs. That running total is on the <Link href="/stats">stats page</Link>.
+            Vantline closes that window. The transaction that records the score also moves the pool to the new fair price, using free YES↔NO swaps from the keeper&apos;s inventory. If the inventory runs short, the move is partial and the next update finishes it. The value captured is logged in a memo with the transaction, so anyone can add up what the shield has captured. Today it goes to Vantline&apos;s keeper, which supplies the starting liquidity. That running total is on the <Link href="/stats">stats page</Link>.
           </p>
 
           <h2>ScoreFeed, an open program</h2>
           <p>
-            Scores live in an Anchor program on Solana. Each game has its own account with a sequence number that can only go up, the period and clock, both scores, the model&apos;s fair value and a bitmap of which sources agreed. Finals need a two-source quorum and cannot be tied. Any app can read these accounts, and every market links to the record it settles on.
+            Scores live in an Anchor program on Solana. Each game has its own account with a sequence number that can only go up, the period and clock, both scores, the model&apos;s fair value and a bitmap of which sources agreed. Finals need a two-source quorum, and an NBA final cannot be tied. Any app can read these accounts, and every market links to the record it settles on.
           </p>
 
           <h2>What is trusted, and what isn&apos;t</h2>
           <p>
-            Today the keeper is run by Vantline. It can post scores, but it can&apos;t post them out of order, can&apos;t post a final that both sources don&apos;t agree on, and can&apos;t change a final after the challenge window. Every action is public on Solana. Next steps are more independent sources, more keepers signing the same update, and a public dispute flow.
+            Today the keeper is run by Vantline. The program stops it from posting scores out of order or changing a final after the challenge window. The keeper itself compares the two sources and its key settles the markets, so you are trusting it to do both honestly. Every action is public on Solana. Next steps are more independent sources, more keepers signing the same update, and a public dispute flow.
           </p>
         </Prose>
       </div>

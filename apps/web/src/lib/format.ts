@@ -1,3 +1,10 @@
+import { getClusterConfig } from "@vantline/config";
+
+/** Follows the mainnet switch, so the help text never says something the site doesn't do. */
+export const MAINNET_STATUS = getClusterConfig("mainnet").pools
+  ? "On mainnet you can open and join player pools with real USDC from your own wallet."
+  : "Mainnet uses real USDC from your own wallet. Player pools are built for it and open there next.";
+
 export const pct = (bps: number | undefined, d = 0) => (bps === undefined ? "—" : `${(bps / 100).toFixed(d)}%`);
 export const usd = (n: number, d = 2) => `$${n.toLocaleString(undefined, { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 export const short = (s: string, n = 4) => `${s.slice(0, n)}…${s.slice(-n)}`;

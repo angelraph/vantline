@@ -13,11 +13,12 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "no
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { getClusterConfig, type Cluster } from "@vantline/config";
-import { ALL_SPORTS, SOCCER_SPORTS, isSoccer, isSport } from "@vantline/model";
+import { ALL_SPORTS, REWIND, SOCCER_SPORTS, isSoccer, isSport } from "@vantline/model";
 import { Chain, loadKeypair } from "./chain";
 import { ConsensusBook } from "./consensus";
 import { Engine } from "./engine";
 import { PoolKeeper } from "./pools";
+import { RewindKeeper } from "./rewind";
 import { fetchCbs } from "./feeds/cbs";
 import { fetchEspn } from "./feeds/espn";
 import { SoccerPoller } from "./soccer-poll";
@@ -154,6 +155,8 @@ async function main() {
 
   const pools = cfg.pools && !dryRun ? new PoolKeeper(chain, book, { dataDir: join(ROOT, "data"), depositLamports: cfg.poolDepositLamports, challengeSecs: 30 * 60, log }) : null;
 
+  startRewind();
+
   // CBS is slower and fails more often than ESPN, so it runs on its own schedule.
   let cbsBusy = false;
   let lastCbs = 0;
@@ -199,6 +202,24 @@ async function main() {
     }
     await new Promise((r) => setTimeout(r, Math.max(500, 4000 - (Date.now() - started))));
   }
+}
+
+/** Rewind needs its own wallet (src/rewind-setup.ts) and its game library (src/rewind-library.ts). */
+function startRewind() {
+  const key = join(ROOT, "keys", "rewind-devnet.json");
+  const library = join(ROOT, "data", "rewind-library.json");
+  if (cluster !== "devnet" || dryRun || !existsSync(key) || !existsSync(library)) return;
+  const chain = new Chain(cfg, loadKeypair(key), { scoreFeedOnThisCluster: false });
+  const rewind = new RewindKeeper(chain, JSON.parse(readFileSync(library, "utf8")), {
+    dataDir: join(ROOT, "data"),
+    liquidityUsdc: REWIND.liquidityUsdc,
+    inventoryUsdc: 120,
+    maxPerDay: Number(process.env.REWIND_PER_DAY ?? 40),
+    minSolLamports: 0.08e9,
+    log,
+  });
+  setInterval(() => void rewind.tick(), 700);
+  log(`rewind ready as ${chain.keeper.publicKey.toBase58()}`);
 }
 
 // RPC clients can reject from internal callbacks (e.g. a 429 during confirmation) outside any

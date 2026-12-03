@@ -17,7 +17,7 @@ type Side = "home" | "away";
 type Tab = "buy" | "sell";
 const QUICK = [1, 5, 10, 100];
 
-export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView; onTraded: () => void; initialSide?: Side }) {
+export function TradePanel({ g, onTraded, initialSide = "home", slippageBps = 150, pollMs = 6000 }: { g: GameView; onTraded: () => void; initialSide?: Side; slippageBps?: number; pollMs?: number }) {
   const t = useTrader();
   const { cfg } = useCluster();
   const { setVisible } = useWalletModal();
@@ -57,9 +57,9 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
 
   useEffect(() => {
     load().catch(() => {});
-    const id = setInterval(() => load().catch(() => {}), 6000);
+    const id = setInterval(() => load().catch(() => {}), pollMs);
     return () => clearInterval(id);
-  }, [load, g.market?.priceBps]);
+  }, [load, pollMs, g.market?.priceBps]);
 
   if (!g.market || !market) {
     return (
@@ -100,7 +100,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
       onTraded();
     } catch (e: any) {
       const mapped = mapAnchorError(e);
-      setMsg({ ok: false, text: mapped ? `${mapped.name}${mapped.msg ? `: ${mapped.msg}` : ""}` : (e?.message ?? String(e)).slice(0, 160) });
+      setMsg({ ok: false, text: mapped?.name === "SlippageExceeded" ? "The price moved while your trade was on its way, so it was cancelled. Nothing was spent." : mapped ? `${mapped.name}${mapped.msg ? `: ${mapped.msg}` : ""}` : (e?.message ?? String(e)).slice(0, 160) });
     } finally {
       setBusy(null);
     }
@@ -111,12 +111,12 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
     run(`Bought ${label} for ${usd(amount)}`, async () => {
       const fresh = await t.readClient.fetchMarket(market);
       const q = quoteSwap(fresh!, dir, Math.round(amount * 1e6));
-      return t.client!.send.swap(market, dir, Math.round(amount * 1e6), minOutput(q, 150));
+      return t.client!.send.swap(market, dir, Math.round(amount * 1e6), minOutput(q, slippageBps));
     });
   const sell = () =>
     run(`Cashed out ${label}`, async () => {
       const fresh = await t.readClient.fetchMarket(market);
-      return t.client!.send.swap(market, sellDir, held, minOutput(quoteSwap(fresh!, sellDir, held), 200));
+      return t.client!.send.swap(market, sellDir, held, minOutput(quoteSwap(fresh!, sellDir, held), slippageBps + 50));
     });
   const claim = () => run("Winnings claimed", () => t.client!.send.claimWinnings(market));
 

@@ -1,12 +1,13 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { homeWinProb, isSoccer, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
+import { homeWinProb, isSoccer, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
 import type { Chain } from "./chain";
 import { STATUS } from "./chain";
 import type { ConsensusBook, Consensus } from "./consensus";
 import type { FeedGame } from "./feeds/types";
 import { marketState, minOutput, quoteSwap } from "./pm-amm-helpers";
+import { shieldMove } from "./shield";
 
 /** YES pays only for "home": a draw settles the market to NO. */
 export type Outcome = "home" | "away" | "draw";
@@ -406,34 +407,16 @@ export class Engine {
     const memo: Record<string, unknown> = { v: 2, g: g.gameId, seq, p: f.period, c: upd.clockMs, h: f.homeScore, a: f.awayScore, f: fairBps, src: c.sources };
 
     // Shield: move the pool to fair value with a fee-free YES<->NO swap from keeper inventory.
-    let plan: ReturnType<typeof planRebalanceFromPrice> | null = null;
-    let wanted = false;
-    const m = await chain.pm.fetchMarket(market);
-    if (m && !m.resolved) {
-      const s = marketState(m, now);
-      if (!s.expired) {
-        const bal = await chain.outcomeBalances(market);
-        const p = planRebalanceFromPrice(s.price, s.lEff, fair, { minMove: 0.004 });
-        wanted = p.direction !== "none";
-        const maxIn = p.direction === "noToYes" ? bal.no : bal.yes;
-        plan = p.direction === "none" ? p : planRebalanceFromPrice(s.price, s.lEff, fair, { minMove: 0.004, maxIn: maxIn * 0.98 });
-        if (plan.direction !== "none" && plan.amountIn >= 10_000) {
-          const amountIn = Math.floor(plan.amountIn);
-          const q = quoteSwap(m, plan.direction, amountIn);
-          ixs.push(...(await chain.ixEnsureOutcomeAtas(market)));
-          ixs.push(await chain.pm.ix.swap({ signer: chain.keeper.publicKey, market, direction: plan.direction, amountIn, minOutput: minOutput(q, 150), creatorAuthority: m.authority }));
-          // Auditable shield record in the same tx: anyone can recompute LVR recaptured from chain.
-          Object.assign(memo, { shield: 1, dir: plan.direction, in: amountIn, pb: Math.round(plan.priceBefore * 1e4), pa: Math.round(plan.priceAfter * 1e4), fair: fairBps, cap: Math.round(plan.capturedValue) });
-        } else plan = null;
-      }
-    }
+    const { plan, wanted, ixs: shield, memo: record } = await shieldMove(chain, market, fair, now);
+    ixs.push(...shield);
+    Object.assign(memo, record);
     ixs.push(chain.ixMemo(memo));
 
     if (this.opt.dryRun) {
       this.opt.log(`[dry] score ${g.away} ${f.awayScore} @ ${g.home} ${f.homeScore} P${f.period} fair=${fairBps}`, { plan });
       return;
     }
-    const sig = await chain.send(ixs, [], plan ? 1_000_000 : 200_000);
+    const sig = await chain.send(ixs, [], plan ? 1_300_000 : 400_000);
     g.seq = seq;
     g.lastHome = f.homeScore;
     g.lastAway = f.awayScore;

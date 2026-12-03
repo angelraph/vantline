@@ -1,4 +1,5 @@
 import { readFileSync, existsSync } from "node:fs";
+import { createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { join } from "node:path";
 import {
   ComputeBudgetProgram,
@@ -17,7 +18,7 @@ import {
 } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
 import type { ClusterConfig } from "@vantline/config";
-import { LEAGUES, type Sport } from "@vantline/model";
+import { LEAGUES, signMemo, type Sport } from "@vantline/model";
 
 const ROOT = join(__dirname, "..", "..");
 
@@ -144,11 +145,19 @@ export class Chain {
 
   static MEMO = new PublicKey("MemoSq4gqABAXKb96qnH8TysNcWxMyWCqXgDLGmfcHr");
 
+  private signKey?: KeyObject;
+  /** Base64 ed25519 signature by the keeper wallet. */
+  private signText(text: string): string {
+    // Node takes raw ed25519 seeds in a PKCS#8 wrapper, which is this fixed prefix plus the 32 bytes.
+    this.signKey ??= createPrivateKey({ key: Buffer.concat([Buffer.from("302e020100300506032b657004220420", "hex"), this.keeper.secretKey.subarray(0, 32)]), format: "der", type: "pkcs8" });
+    return sign(null, Buffer.from(text, "utf8"), this.signKey).toString("base64");
+  }
+
   ixMemo(record: Record<string, unknown>): TransactionInstruction {
     return new TransactionInstruction({
       programId: Chain.MEMO,
       keys: [{ pubkey: this.keeper.publicKey, isSigner: true, isWritable: false }],
-      data: Buffer.from("vantline:" + JSON.stringify(record), "utf8"),
+      data: Buffer.from(signMemo(record, (body) => this.signText(body)), "utf8"),
     });
   }
 

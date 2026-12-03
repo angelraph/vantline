@@ -12,13 +12,13 @@
 
 ## What it is
 
-Vantline runs an in-play market for every NBA and NFL game, and for soccer in the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds and, on every verified score, sends **one Solana transaction** that:
+Vantline runs an in-play market for every NBA and NFL game, and for soccer in the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds (the fastest one drives live updates, finals need both) and, on every score, sends **one Solana transaction** that:
 
 1. writes the score to the open **ScoreFeed** program,
 2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
 3. logs how much value that rebalance captured in a memo.
 
-That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here there is no stale price to trade, and the amount recaptured is auditable from chain.
+That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here the new price lands with the score, and the amount recaptured is auditable from chain. If the keeper is short of shares the move is partial and the next update finishes it. Today those gains go to the keeper wallet, which supplies the starting liquidity.
 
 ## Repo layout
 
@@ -41,6 +41,19 @@ brand/               Logo files
 | Test USDC mint | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
 
 The pm-AMM program has the same id on mainnet, where markets use real USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). The app has a Devnet / Mainnet switch in the header.
+
+## Rewind: a live market at any hour
+
+`/rewind` plays the last eight minutes of a real, close NBA finish as a live pm-AMM market on devnet, in about five minutes, with the teams hidden until the end. Anyone can start a round, and everyone on the page plays the same one.
+
+1. The player's wallet sends a 20,000-lamport request with the memo `vantline-rewind:start`.
+2. The keeper (`keeper/src/rewind.ts`) picks a finish, opens a 302-second market and posts the SHA-256 hash of the game data before trading starts.
+3. At each basket, one transaction posts the score and moves the pool to fair value, the same shield code that live games use (`keeper/src/shield.ts`).
+4. The final reveals the game data. The browser checks it against the hash, the market settles and winners claim.
+
+The keeper knows the result in advance, so Rewind is test money only and the code refuses to run on a real-money cluster. It has its own wallet and writes nothing to ScoreFeed, so replays never mix with live scores or the live stats. Every record is signed inside the memo, since anyone can send a memo that mentions our accounts. Our own test wallets are left off the leaderboard.
+
+`keeper/src/rewind-library.ts` builds the set of finishes and `keeper/src/rewind-setup.ts` makes and funds the wallet. The set itself is not in the repo, because it would give away the answers.
 
 ## The model
 
@@ -128,7 +141,7 @@ wsl -d Ubuntu-24.04 --cd /path/to/repo -- bash scripts/deploy-devnet.sh
 
 ## Trust model
 
-The keeper is run by Vantline today. It can post scores, but the program stops it from posting out of order, posting a final that both sources don't agree on, or changing a final after the challenge window. Everything it does is public. More sources, multiple keepers and a public dispute flow are next.
+The keeper is run by Vantline today. The program stops it from posting out of order or changing a final after the challenge window, and rejects a final that isn't marked as agreed by two sources. The keeper does that comparison itself and its key settles the markets, so you are trusting it to do both honestly. Everything it does is public and can be checked against the real result. More sources, multiple keepers and a public dispute flow are next.
 
 ## License
 

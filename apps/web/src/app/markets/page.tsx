@@ -66,6 +66,12 @@ export default function Markets() {
         <h1 className="font-display text-2xl font-bold italic tracking-tight sm:text-3xl">Markets</h1>
         <Link href="/scores" className="text-[13px] font-semibold text-muted hover:text-text">All scores →</Link>
       </div>
+      {!cfg.realMoney && data && liveCount === 0 && (
+        <Link href="/rewind" className="mt-4 flex items-center justify-between gap-4 rounded-2xl border border-line-2 bg-panel px-5 py-4 hover:border-brand/60">
+          <span className="text-[14px]"><b>Nothing live right now.</b> <span className="text-muted">Trade the finish of a real NBA game in five minutes.</span></span>
+          <span className="shrink-0 rounded-xl bg-brand-grad px-4 py-2 text-[13px] font-bold text-white">Play Rewind</span>
+        </Link>
+      )}
       <div className="no-scrollbar -mx-4 mt-4 flex gap-4 overflow-x-auto px-4 pb-2 sm:mx-0 sm:px-0">
         {RAIL.map((r) => {
           const active = rail === r.v;

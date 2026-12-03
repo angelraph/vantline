@@ -22,7 +22,7 @@ export default function Terms() {
           <li>Blockchain networks can be congested or unavailable.</li>
         </ul>
         <h2>5. Settlement</h2>
-        <p>A market resolves to the team that wins the game, including overtime, as recorded on the ScoreFeed program after two sources agree and the challenge window closes. That on-chain record is final.</p>
+        <p>An NBA or NFL market resolves to the team that wins the game, including overtime. A soccer market asks whether the home team wins in 90 minutes plus stoppage time, so a draw counts as no. The result is the one recorded on the ScoreFeed program after two sources agree and the challenge window closes. That on-chain record is final.</p>
         <h2>6. No advice</h2>
         <p>Nothing on Vantline is financial, investment or legal advice. Prices and fair values are estimates, not guarantees.</p>
         <h2>7. Changes</h2>

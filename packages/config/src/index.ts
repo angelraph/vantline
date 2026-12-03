@@ -26,6 +26,8 @@ export interface ClusterConfig {
   keeperLive: boolean;
   /** Keeper wallet on this cluster: creates markets and settles user-funded pools. */
   keeper: string;
+  /** Wallet that runs Rewind rounds. Devnet only: the keeper knows how each replayed game ends. */
+  rewindWallet: string | null;
   /** User-funded pools can be opened here. */
   pools: boolean;
   /** What opening a pool costs its creator up front (lamports), so the keeper's launch rent is never out of anyone else's pocket. */
@@ -73,6 +75,7 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
       faucet: false,
       keeperLive: (PUBLIC.mainnetKeeper ?? env("MAINNET_KEEPER")) === "1",
       keeper: "76BmPkrYYyrPJrzX9adtn3p8dYbn1zf1TZUMVdXVnoiM",
+      rewindWallet: null,
       pools: (PUBLIC.mainnetPools ?? env("MAINNET_POOLS")) === "1",
       poolDepositLamports: 35_000_000,
       explorerTx: s.tx,
@@ -92,6 +95,7 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
     faucet: true,
     keeperLive: true,
     keeper: "3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB",
+    rewindWallet: "8uUhVJAy1SbMzXFUncY7iCM56oZW5S3f3LQyytysP3tE",
     pools: true,
     poolDepositLamports: 0,
     explorerTx: s.tx,
