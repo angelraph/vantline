@@ -1,0 +1,92 @@
+"use client";
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { PageShell } from "@/components/PageShell";
+
+type QA = { q: string; a: React.ReactNode };
+const SECTIONS: { title: string; items: QA[] }[] = [
+  {
+    title: "Getting started",
+    items: [
+      { q: "What is Vantline?", a: "A place to trade live games. Every game gets a market where you buy the team you think will win. The price is the market's view of that team's chances, and it moves with every score until the final buzzer." },
+      { q: "Do I need money or a wallet to try it?", a: "No. On devnet you get a test wallet the moment you open the site, funded with test USDC. It has no real value and needs no sign-up. When you want to use your own wallet, tap \"Use my wallet\" and connect Phantom or Solflare." },
+      { q: "What's the difference between devnet and mainnet?", a: "Devnet is Solana's test network: same app, same markets, test money. Mainnet uses real USDC from your own wallet. The switch is in the header, and mainnet always asks you to confirm before you change over." },
+      { q: "Which sports are covered?", a: "The NBA every night, and the NFL on game days. Markets open automatically for every game on the schedule. More leagues will follow." },
+      { q: "Is there an app?", a: "The site works like an app on your phone. In Safari or Chrome, use \"Add to Home Screen\" to get a full-screen icon." },
+    ],
+  },
+  {
+    title: "Trading",
+    items: [
+      { q: "How do prices work?", a: "Prices run from 1¢ to 99¢. A team at 64¢ has about a 64% chance of winning by the market's estimate. If you buy at 64¢ and they win, each share pays $1.00, so you make 36¢ a share. If they lose, the share is worth nothing." },
+      { q: "Can I cash out before the game ends?", a: "Yes, at any second while the market is open. Open the game, go to Cash out, and you'll see what your shares are worth right now. You can take profit after a run or cut a loss before it gets worse." },
+      { q: "What are the fees?", a: "There's a 2% fee on trades between USDC and team shares, built into the price you're quoted. Half goes to the pm-AMM protocol and half to the market creator, which is Vantline's own liquidity. Swapping one team's shares for the other's is free, and so is claiming winnings." },
+      { q: "Why did the price jump right after a score?", a: "That's the score shield. When a basket is verified, the same transaction moves the pool to the new fair price. You never trade on a price that's a few seconds out of date, and neither does anyone else." },
+      { q: "What's slippage?", a: "Bigger trades move the price more. The ticket shows your average price and the number of shares before you confirm. If the price moves too far while your trade is in flight, the trade is cancelled and nothing is spent." },
+      { q: "Does overtime count?", a: "Yes. Moneyline markets settle on the final result, including overtime." },
+    ],
+  },
+  {
+    title: "Scores and settlement",
+    items: [
+      { q: "Where do scores come from?", a: "Two independent public sources: ESPN and CBS Sports. Live updates go out when the fastest source has them. A final score is only written when both sources report exactly the same result." },
+      { q: "How do I know a score is real?", a: <>Every update is written to the open ScoreFeed program on Solana with a sequence number, a timestamp and the sources that agreed. The game page lists every update with a link to its transaction, and the <Link href="/stats" className="font-semibold text-[#c4b0ff]">stats page</Link> shows all of them.</> },
+      { q: "When do I get paid?", a: "After the final is recorded there's a 30-minute window for official corrections. Then the market settles, and you can claim $1 per winning share from the game page. Usually that's about half an hour after the buzzer." },
+      { q: "What if a score is wrong?", a: "During the 30-minute window an official correction can replace the final, and the update is visible on-chain. After the window the result is locked." },
+      { q: "What if a game is postponed?", a: "No market settles without a two-source final. A postponed game's market stays unsettled until the game is completed and both sources report the result." },
+    ],
+  },
+  {
+    title: "Liquidity and safety",
+    items: [
+      { q: "Who's on the other side of my trade?", a: "A pool of liquidity in the pm-AMM, a market maker designed by Paradigm for outcomes that behave like a running score. You always trade against the pool, so there's always a price." },
+      { q: "Can I provide liquidity?", a: <>Yes. Liquidity providers deposit USDC into a game's pool, and the shield keeps score sniping from draining it. See <Link href="/liquidity" className="font-semibold text-[#c4b0ff]">Provide liquidity</Link> for how it works and the risks.</> },
+      { q: "Does Vantline hold my funds?", a: "No. Trades go straight from your wallet to the on-chain pool, and winnings are claimed back to your wallet. On devnet the test wallet's key lives only in your browser." },
+      { q: "What does Vantline control?", a: "The keeper posts scores and opens markets. It cannot post updates out of order, cannot post a final the two sources don't agree on, and cannot change a final once the challenge window closes. Everything it does is public." },
+      { q: "Is this legal where I live?", a: <>Prediction markets are restricted in some places. You're responsible for following the rules where you are, and you must be 18 or older. Read our <Link href="/terms" className="font-semibold text-[#c4b0ff]">terms</Link> and <Link href="/responsible-play" className="font-semibold text-[#c4b0ff]">responsible play</Link> pages.</> },
+    ],
+  },
+];
+
+export default function Faq() {
+  const [q, setQ] = useState("");
+  const filtered = useMemo(() => {
+    const s = q.trim().toLowerCase();
+    if (!s) return SECTIONS;
+    return SECTIONS.map((sec) => ({ ...sec, items: sec.items.filter((i) => i.q.toLowerCase().includes(s) || (typeof i.a === "string" && i.a.toLowerCase().includes(s))) })).filter((s) => s.items.length);
+  }, [q]);
+  return (
+    <PageShell eyebrow="Help" title="Frequently asked questions" intro="Everything about trading live games on Vantline, from your first trade to how a market settles.">
+      <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search questions" className="h-12 w-full rounded-xl border border-line bg-panel px-4 text-[15px] outline-none placeholder:text-dim focus:border-brand/60" />
+      <div className="no-scrollbar mt-4 flex gap-2 overflow-x-auto">
+        {SECTIONS.map((s) => (
+          <a key={s.title} href={`#${s.title.toLowerCase().replace(/\W+/g, "-")}`} className="shrink-0 rounded-full bg-panel-2 px-3.5 py-1.5 text-[12px] font-bold text-muted hover:text-text">{s.title}</a>
+        ))}
+      </div>
+      {filtered.map((sec) => (
+        <section key={sec.title} id={sec.title.toLowerCase().replace(/\W+/g, "-")} className="mt-10 scroll-mt-24">
+          <h2 className="text-[13px] font-bold uppercase tracking-[0.14em] text-dim">{sec.title}</h2>
+          <div className="mt-3 space-y-2.5">
+            {sec.items.map((i) => (
+              <details key={i.q} className="card group p-5 open:border-line-2">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 text-[15px] font-semibold">
+                  {i.q}
+                  <span className="text-[20px] text-muted transition group-open:rotate-45">+</span>
+                </summary>
+                <div className="mt-3 text-[14px] leading-relaxed text-muted">{i.a}</div>
+              </details>
+            ))}
+          </div>
+        </section>
+      ))}
+      {filtered.length === 0 && <p className="mt-10 text-center text-muted">No questions match “{q}”.</p>}
+      <div className="card mt-14 flex flex-col items-start justify-between gap-4 p-6 sm:flex-row sm:items-center">
+        <div>
+          <p className="font-bold">Still stuck?</p>
+          <p className="text-[14px] text-muted">Open an issue on GitHub and we&apos;ll get back to you.</p>
+        </div>
+        <a href="https://github.com/angelraph/vantline/issues" target="_blank" rel="noreferrer" className="rounded-xl bg-brand-grad px-5 py-2.5 text-[14px] font-bold text-white">Ask a question</a>
+      </div>
+    </PageShell>
+  );
+}

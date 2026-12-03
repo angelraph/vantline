@@ -1,0 +1,384 @@
+import "server-only";
+import { Connection, PublicKey } from "@solana/web3.js";
+import { BorshAccountsCoder, BorshEventCoder } from "@anchor-lang/core";
+import { PmAmmClient } from "@pm-amm/sdk";
+import { getClusterConfig, type Cluster } from "@vantline/config";
+import { homeWinProb, phi, phiInv, pregameHomeProb, secondsRemaining, type Sport } from "@vantline/model";
+import idl from "@vantline/config/idl/scorefeed.json";
+import { marketState } from "../pm-amm-helpers";
+
+export interface MarketView {
+  address: string;
+  priceBps: number;
+  endTs: number;
+  resolved: boolean;
+  winner: "home" | "away" | null;
+  secondsLeft: number;
+  poolUsdc: number;
+}
+
+export interface GameView {
+  gameId: string;
+  sport: Sport;
+  home: string;
+  away: string;
+  homeName: string;
+  awayName: string;
+  homeLogo?: string;
+  awayLogo?: string;
+  startTs: number;
+  status: "scheduled" | "live" | "final" | "cancelled";
+  period: number;
+  clock: string;
+  clockSecs: number;
+  homeScore: number;
+  awayScore: number;
+  homeSpread: number;
+  /** Model fair home-win probability right now (bps). */
+  fairBps: number;
+  gamePda?: string;
+  homeColor: string;
+  awayColor: string;
+  homeRecord?: string;
+  awayRecord?: string;
+  homeLines: number[];
+  awayLines: number[];
+  lastPlay?: string;
+  broadcast?: string;
+  venue?: string;
+  detail?: string;
+  onchain?: { seq: number; homeScore: number; awayScore: number; fairBps: number; sources: number; updatedTs: number; status: number; finalTs: number };
+  market?: MarketView;
+}
+
+const coder = new BorshAccountsCoder(idl as any);
+const events = new BorshEventCoder(idl as any);
+
+const num = (v: any): number => (v != null && typeof v === "object" ? Number(v.toString()) : Number(v ?? 0));
+
+/** Anchor 1.x decodes with the IDL's snake_case names; the app uses camelCase. */
+function camel<T = any>(o: Record<string, unknown>): T {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(o)) out[k.replace(/_([a-z0-9])/g, (_, c) => c.toUpperCase())] = v;
+  return out as T;
+}
+
+// ---------- tiny TTL cache (shared by all requests in this server instance) ----------
+const cache = new Map<string, { at: number; v: unknown }>();
+const inflight = new Map<string, Promise<unknown>>();
+async function cached<T>(key: string, ttlMs: number, f: () => Promise<T>): Promise<T> {
+  const hit = cache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.v as T;
+  const running = inflight.get(key);
+  if (running) return running as Promise<T>;
+  const p = (async () => {
+    try {
+      const v = await f();
+      cache.set(key, { at: Date.now(), v });
+      return v;
+    } catch (e) {
+      // Public RPCs rate-limit; keep serving the last good value instead of failing.
+      if (hit) return hit.v as T;
+      throw e;
+    } finally {
+      inflight.delete(key);
+    }
+  })();
+  inflight.set(key, p);
+  return p;
+}
+
+// ---------- ESPN (display data: names, logos, live clock) ----------
+const ESPN = {
+  nba: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
+  nfl: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
+};
+
+function espnSpread(details: string | undefined, home: string, away: string): number {
+  if (!details) return 0;
+  if (/EVEN|PK/i.test(details)) return 0;
+  const m = /^([A-Z]{2,4})\s+([-+]?\d+(?:\.\d+)?)$/.exec(details.trim());
+  if (!m) return 0;
+  if (m[1] === home) return Number(m[2]);
+  if (m[1] === away) return -Number(m[2]);
+  return 0;
+}
+
+function hex(c: string | undefined, fallback: string) {
+  return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c}` : fallback;
+}
+
+async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
+  return cached(`espn:${sport}:${date ?? "today"}`, date ? 30_000 : 4000, async () => {
+    const r = await fetch(date ? `${ESPN[sport]}?dates=${date}` : ESPN[sport], { cache: "no-store" });
+    const j = await r.json();
+    return (j.events ?? []).map((e: any): GameView => {
+      const c = e.competitions[0];
+      const h = c.competitors.find((t: any) => t.homeAway === "home");
+      const a = c.competitors.find((t: any) => t.homeAway === "away");
+      const st = e.status;
+      const state = st.type.state;
+      const status = /POSTPONED|CANCEL/.test(st.type.name) ? "cancelled" : state === "post" ? "final" : state === "in" ? "live" : "scheduled";
+      const homeSpread = espnSpread(c.odds?.[0]?.details, h.team.abbreviation, a.team.abbreviation);
+      const homeScore = Number(h.score ?? 0);
+      const awayScore = Number(a.score ?? 0);
+      const secsLeft = status === "scheduled" ? (sport === "nba" ? 2880 : 3600) : secondsRemaining(sport, st.period, Number(st.clock ?? 0));
+      const p = status === "scheduled"
+        ? pregameHomeProb(sport, homeSpread)
+        : homeWinProb({ sport, homeScore, awayScore, secsLeft, homeSpread, final: status === "final" });
+      return {
+        gameId: String(e.id), sport, home: h.team.abbreviation, away: a.team.abbreviation,
+        homeName: h.team.shortDisplayName ?? h.team.name, awayName: a.team.shortDisplayName ?? a.team.name,
+        homeLogo: h.team.logo, awayLogo: a.team.logo, startTs: Math.floor(Date.parse(e.date) / 1000),
+        status, period: Number(st.period ?? 0), clock: st.type.shortDetail ?? st.displayClock, clockSecs: Number(st.clock ?? 0),
+        homeScore, awayScore, homeSpread, fairBps: Math.round(p * 10_000),
+        homeColor: hex(h.team.color, "#7c3aed"), awayColor: hex(a.team.color, "#f59e0b"),
+        homeRecord: h.records?.[0]?.summary, awayRecord: a.records?.[0]?.summary,
+        homeLines: (h.linescores ?? []).map((l: any) => Number(l.value ?? 0)),
+        awayLines: (a.linescores ?? []).map((l: any) => Number(l.value ?? 0)),
+        lastPlay: c.situation?.lastPlay?.text, broadcast: c.broadcasts?.[0]?.names?.[0],
+        venue: c.venue?.fullName, detail: st.type.detail,
+      };
+    });
+  });
+}
+
+// ---------- chain ----------
+function conn(cluster: Cluster) {
+  return new Connection(getClusterConfig(cluster).rpc, "confirmed");
+}
+
+export function gamePda(cluster: Cluster, feedAuthority: PublicKey, gameId: string): PublicKey {
+  const cfg = getClusterConfig(cluster);
+  const program = new PublicKey(cfg.scoreFeedProgram);
+  const feed = PublicKey.findProgramAddressSync([Buffer.from("feed"), feedAuthority.toBuffer()], program)[0];
+  const id = Buffer.alloc(8);
+  id.writeBigUInt64LE(BigInt(gameId));
+  return PublicKey.findProgramAddressSync([Buffer.from("game"), feed.toBuffer(), id], program)[0];
+}
+
+/** Authority of the Vantline feed (the keeper wallet). Game accounts are PDAs under it. */
+const FEED_AUTHORITY = new PublicKey(process.env.SCOREFEED_AUTHORITY ?? "3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB");
+
+type SfRec = { pubkey: string; gameId: string; market: string; g: any };
+
+/**
+ * ScoreFeed Game accounts for the given ESPN game ids. Addresses are derived, then read in one
+ * batch (public RPCs heavily rate-limit getProgramAccounts).
+ */
+async function scoreFeedGames(cluster: Cluster, gameIds: string[]): Promise<SfRec[]> {
+  const cfg = getClusterConfig(cluster);
+  if (gameIds.length === 0) return [];
+  const ids = [...gameIds].sort();
+  return cached(`sf:${cfg.scoreFeedCluster}:${ids.join(",")}`, 5000, async () => {
+    const c = conn(cfg.scoreFeedCluster);
+    const pdas = ids.map((id) => gamePda(cfg.scoreFeedCluster, FEED_AUTHORITY, id));
+    const out: SfRec[] = [];
+    for (let i = 0; i < pdas.length; i += 100) {
+      const infos = await c.getMultipleAccountsInfo(pdas.slice(i, i + 100));
+      infos.forEach((info, j) => {
+        if (!info) return;
+        const g: any = camel(coder.decode("Game" as any, info.data));
+        out.push({ pubkey: pdas[i + j].toBase58(), gameId: ids[i + j], market: g.market.toBase58(), g });
+      });
+    }
+    return out;
+  });
+}
+
+/** Feed totals kept by the program itself. */
+async function feedTotals(cluster: Cluster): Promise<{ games: number; updates: number } | null> {
+  const cfg = getClusterConfig(cluster);
+  return cached(`feed:${cfg.scoreFeedCluster}`, 30_000, async () => {
+    const program = new PublicKey(cfg.scoreFeedProgram);
+    const feed = PublicKey.findProgramAddressSync([Buffer.from("feed"), FEED_AUTHORITY.toBuffer()], program)[0];
+    const info = await conn(cfg.scoreFeedCluster).getAccountInfo(feed);
+    if (!info) return null;
+    const f: any = camel(coder.decode("Feed" as any, info.data));
+    return { games: num(f.games), updates: num(f.updates) };
+  });
+}
+
+/** Mainnet markets opened by the Vantline mainnet keeper, keyed by name. */
+async function keeperMarkets(cluster: Cluster): Promise<Map<string, string>> {
+  const cfg = getClusterConfig(cluster);
+  const keeper = process.env.NEXT_PUBLIC_MAINNET_KEEPER_PUBKEY;
+  if (cluster !== "mainnet" || !keeper) return new Map();
+  return cached(`km:${cluster}`, 30_000, async () => {
+    const client = PmAmmClient.readOnly(conn(cluster), new PublicKey(cfg.pmAmmProgram), new PublicKey(cfg.usdcMint));
+    const all = await (client.program.account as any).market.all([{ memcmp: { offset: 8, bytes: keeper } }]);
+    const m = new Map<string, string>();
+    for (const { publicKey, account } of all) m.set(Buffer.from(account.name).toString("utf8").replace(/\0+$/, ""), publicKey.toBase58());
+    return m;
+  });
+}
+
+async function markets(cluster: Cluster, addrs: string[]): Promise<Map<string, MarketView>> {
+  const out = new Map<string, MarketView>();
+  if (addrs.length === 0) return out;
+  const cfg = getClusterConfig(cluster);
+  const client = PmAmmClient.readOnly(conn(cluster), new PublicKey(cfg.pmAmmProgram), new PublicKey(cfg.usdcMint));
+  const accts: any[] = await cached(`mk:${cluster}:${addrs.join(",")}`, 4000, () => (client.program.account as any).market.fetchMultiple(addrs.map((a) => new PublicKey(a))));
+  accts.forEach((m: any, i: number) => {
+    if (!m) return;
+    const s = marketState(m);
+    out.set(addrs[i], {
+      address: addrs[i],
+      priceBps: Math.round(s.price * 10_000),
+      endTs: m.endTs.toNumber(),
+      resolved: s.resolved,
+      winner: s.winner === "yes" ? "home" : s.winner === "no" ? "away" : null,
+      secondsLeft: s.secondsLeft,
+      poolUsdc: s.resolved ? 0 : (s.lEff * phi(phiInv(Math.min(0.999, Math.max(0.001, s.price))))) / 1e6, // V(P) = L_eff * phi(Phi^-1(P))
+    });
+  });
+  return out;
+}
+
+export function marketName(g: { home: string; away: string; sport: Sport; startTs: number }): string {
+  const date = new Date(g.startTs * 1000 - 5 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
+  return `${g.home} beats ${g.away}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
+}
+
+export async function listGames(cluster: Cluster, sports: Sport[] = ["nba"], date?: string): Promise<GameView[]> {
+  const games = structuredClone((await Promise.all(sports.map((s) => espnGames(s, date)))).flat());
+  const [sf, km] = await Promise.all([
+    scoreFeedGames(cluster, games.map((g) => g.gameId)).catch((e) => (console.error("scorefeed read failed:", e?.message ?? e), [] as SfRec[])),
+    keeperMarkets(cluster).catch(() => new Map<string, string>()),
+  ]);
+  const byId = new Map(sf.map((x) => [x.gameId, x]));
+  const marketAddrs: string[] = [];
+  for (const g of games) {
+    const rec = byId.get(g.gameId);
+    if (rec) {
+      g.gamePda = rec.pubkey;
+      g.onchain = {
+        seq: num(rec.g.seq), homeScore: num(rec.g.homeScore), awayScore: num(rec.g.awayScore), fairBps: num(rec.g.fairBps),
+        sources: num(rec.g.sources), updatedTs: num(rec.g.updatedTs), status: num(rec.g.status), finalTs: num(rec.g.finalTs),
+      };
+    }
+    const addr = cluster === "devnet" ? (rec && rec.market !== PublicKey.default.toBase58() ? rec.market : undefined) : km.get(marketName(g));
+    if (addr) marketAddrs.push(addr);
+    (g as any)._m = addr;
+  }
+  const ms = await markets(cluster, marketAddrs).catch(() => new Map());
+  for (const g of games) {
+    const a = (g as any)._m;
+    delete (g as any)._m;
+    if (a && ms.has(a)) g.market = ms.get(a);
+  }
+  const order = { live: 0, scheduled: 1, final: 2, cancelled: 3 } as const;
+  return games.sort((a, b) => order[a.status] - order[b.status] || a.startTs - b.startTs);
+}
+
+// ---------- history: every on-chain update for a game, with proofs ----------
+export interface HistoryItem {
+  sig: string;
+  ts: number;
+  kind: "created" | "score" | "final" | "market" | "other";
+  seq?: number;
+  period?: number;
+  clockMs?: number;
+  homeScore?: number;
+  awayScore?: number;
+  fairBps?: number;
+  sources?: number;
+  shield?: { dir: string; in: number; pb: number; pa: number; fair: number; cap: number };
+}
+
+const histStore = new Map<string, Map<string, HistoryItem>>();
+
+export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise<HistoryItem[]> {
+  const cfg = getClusterConfig(cluster);
+  return cached(`hist:${gamePdaStr}`, 12_000, async () => {
+    const c = conn(cfg.scoreFeedCluster);
+    const sigs = await c.getSignaturesForAddress(new PublicKey(gamePdaStr), { limit: 250 });
+    const known = histStore.get(gamePdaStr) ?? new Map<string, HistoryItem>();
+    histStore.set(gamePdaStr, known);
+    // Only fetch transactions we haven't parsed before (public RPCs rate-limit getTransaction).
+    const ok = sigs.filter((s) => !s.err && !known.has(s.signature));
+    const out: HistoryItem[] = [];
+    for (let i = 0; i < Math.min(ok.length, 60); i += 5) {
+      const batch = ok.slice(i, i + 5);
+      const txs = await c.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
+      txs.forEach((tx, j) => {
+        const sig = batch[j].signature;
+        const ts = batch[j].blockTime ?? 0;
+        const logs = tx?.meta?.logMessages ?? [];
+        const item: HistoryItem = { sig, ts, kind: "other" };
+        for (const l of logs) {
+          if (l.startsWith("Program data: ")) {
+            const ev = events.decode(l.slice("Program data: ".length));
+            if (!ev) continue;
+            const d: any = camel(ev.data as any);
+            if (ev.name === "scoreUpdated" || ev.name === "ScoreUpdated") {
+              Object.assign(item, { kind: "score", seq: num(d.seq), period: num(d.period), clockMs: num(d.clockMs), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.fairBps), sources: num(d.sources) });
+            } else if (ev.name === "gameFinal" || ev.name === "GameFinal") {
+              Object.assign(item, { kind: "final", seq: num(d.seq), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.homeScore) > num(d.awayScore) ? 10_000 : 0 });
+            } else if (ev.name === "gameCreated" || ev.name === "GameCreated") {
+              item.kind = "created";
+            }
+          }
+          const memo = /Memo \(len \d+\): "vantline:(.*)"$/.exec(l);
+          if (memo) {
+            try {
+              const j = JSON.parse(memo[1].replace(/\\"/g, '"'));
+              if (j.shield) item.shield = j;
+            } catch {}
+          }
+        }
+        if (item.kind === "other" && logs.some((l) => l.includes("Instruction: SetMarket"))) item.kind = "market";
+        out.push(item);
+        known.set(sig, item);
+      });
+    }
+    return [...known.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.ts - b.ts);
+  });
+}
+
+// ---------- network stats: everything read from chain ----------
+export interface NetworkStats {
+  gamesOnChain: number;
+  scoreUpdates: number;
+  finals: number;
+  marketsOpened: number;
+  shieldRebalances: number;
+  lvrRecapturedUsdc: number;
+  liquidityUsdc: number;
+  recent: { gameId: string; label: string; sig: string; ts: number; kind: HistoryItem["kind"]; capUsdc?: number }[];
+  ts: number;
+}
+
+export async function networkStats(cluster: Cluster): Promise<NetworkStats> {
+  return cached(`stats:${cluster}`, 60_000, async () => {
+    const games = await listGames(cluster, ["nba", "nfl"]).catch(() => [] as GameView[]);
+    const [sf, totals] = await Promise.all([scoreFeedGames(cluster, games.map((g) => g.gameId)).catch(() => [] as SfRec[]), feedTotals(cluster).catch(() => null)]);
+    const byId = new Map(games.map((g) => [g.gameId, g]));
+    const withMarket = sf.filter((x) => x.market !== PublicKey.default.toBase58());
+    const histories = await Promise.all(sf.slice(0, 40).map((x) => gameHistory(cluster, x.pubkey).then((h) => ({ x, h })).catch(() => ({ x, h: [] as HistoryItem[] }))));
+    let scoreUpdates = 0, finals = 0, shieldRebalances = 0, cap = 0;
+    const recent: NetworkStats["recent"] = [];
+    for (const { x, h } of histories) {
+      const g = byId.get(x.gameId);
+      const label = g ? `${g.away} @ ${g.home}` : `${String.fromCharCode(...x.g.away).replace(/\0/g, "")} @ ${String.fromCharCode(...x.g.home).replace(/\0/g, "")}`;
+      for (const it of h) {
+        if (it.kind === "score") scoreUpdates++;
+        if (it.kind === "final") finals++;
+        if (it.shield) { shieldRebalances++; cap += it.shield.cap / 1e6; }
+        if (it.kind !== "other") recent.push({ gameId: x.gameId, label, sig: it.sig, ts: it.ts, kind: it.kind, capUsdc: it.shield ? it.shield.cap / 1e6 : undefined });
+      }
+    }
+    recent.sort((a, b) => b.ts - a.ts);
+    return {
+      gamesOnChain: Math.max(totals?.games ?? 0, sf.length),
+      scoreUpdates: Math.max(totals?.updates ?? 0, scoreUpdates),
+      finals,
+      marketsOpened: withMarket.length,
+      shieldRebalances,
+      lvrRecapturedUsdc: cap,
+      liquidityUsdc: games.reduce((s, g) => s + (g.market?.poolUsdc ?? 0), 0),
+      recent: recent.slice(0, 30),
+      ts: Date.now(),
+    };
+  });
+}
