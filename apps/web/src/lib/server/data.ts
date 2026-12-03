@@ -3,7 +3,9 @@ import { Connection, PublicKey } from "@solana/web3.js";
 import { BorshAccountsCoder, BorshEventCoder } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { getClusterConfig, type Cluster } from "@vantline/config";
-import { homeWinProb, phi, phiInv, pregameHomeProb, secondsRemaining, type Sport } from "@vantline/model";
+import {
+  ALL_SPORTS, LEAGUES, homeWinProb, isSoccer, phi, phiInv, pregameHomeProb, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, sportFromCode, type Sport,
+} from "@vantline/model";
 import idl from "@vantline/config/idl/scorefeed.json";
 import { marketState } from "../pm-amm-helpers";
 
@@ -30,6 +32,7 @@ export interface GameView {
   status: "scheduled" | "live" | "final" | "cancelled";
   period: number;
   clock: string;
+  /** Seconds left in the current period (also for soccer, whose own clock counts up). */
   clockSecs: number;
   homeScore: number;
   awayScore: number;
@@ -89,10 +92,15 @@ async function cached<T>(key: string, ttlMs: number, f: () => Promise<T>): Promi
 }
 
 // ---------- ESPN (display data: names, logos, live clock) ----------
-const ESPN = {
-  nba: "https://site.api.espn.com/apis/site/v2/sports/basketball/nba/scoreboard",
-  nfl: "https://site.api.espn.com/apis/site/v2/sports/football/nfl/scoreboard",
-};
+const espnUrl = (sport: Sport) => `https://site.api.espn.com/apis/site/v2/sports/${LEAGUES[sport].espn}/scoreboard`;
+
+/** Goal line and total from the three-way odds, the same way the keeper seeds its markets. */
+function soccerLine(o: any): { homeSpread: number; total?: number } {
+  if (!o) return { homeSpread: 0 };
+  const total = Number(o.overUnder) > 0 ? Number(o.overUnder) : undefined;
+  const price = (s: "home" | "away") => o.moneyline?.[s]?.close?.odds ?? o.moneyline?.[s]?.open?.odds ?? o[`${s}TeamOdds`]?.moneyLine;
+  return { total, homeSpread: spreadFromMoneyline({ home: price("home"), draw: o.drawOdds?.moneyLine, away: price("away") }, total) ?? 0 };
+}
 
 function espnSpread(details: string | undefined, home: string, away: string): number {
   if (!details) return 0;
@@ -108,6 +116,21 @@ function hex(c: string | undefined, fallback: string) {
   return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c}` : fallback;
 }
 
+const rgb = (c: string) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+/** White text sits on these colours, so a very light one won't do. */
+const luma = (c: string) => { const [r, g, b] = rgb(c); return 0.299 * r + 0.587 * g + 0.114 * b; };
+/** The page is nearly black, so navy and black kits are lifted until a chart line in them shows. */
+const lift = (c: string) => (luma(c) >= 60 ? c : `#${rgb(c).map((v) => Math.round(v + (255 - v) * 0.35).toString(16).padStart(2, "0")).join("")}`);
+const close = (a: string, b: string) => rgb(a).reduce((s, v, i) => s + Math.abs(v - rgb(b)[i]), 0) < 90;
+
+/** Two readable, distinguishable colours. Many soccer clubs list white, often both sides of a match. */
+function teamColors(h: any, a: any): [string, string] {
+  const pick = (t: any, fallback: string, not?: string) =>
+    [hex(t.color, ""), hex(t.alternateColor, "")].find((c) => c && luma(c) <= 185 && !(not && close(c, not))) ?? (not && close(fallback, not) ? "#0e7490" : fallback);
+  const home = pick(h, "#7c3aed");
+  return [lift(home), lift(pick(a, "#b45309", home))];
+}
+
 /** Calendar date in US Eastern time (YYYYMMDD), as the scoreboards count days. */
 function etDate(ts: number): string {
   return new Date((ts - 5 * 3600) * 1000).toISOString().slice(0, 10).replace(/-/g, "");
@@ -116,8 +139,13 @@ function etDate(ts: number): string {
 async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
   // A scoreboard two or more days old no longer changes.
   const old = !!date && date < etDate(Date.now() / 1000 - 2 * 86_400);
-  return cached(`espn:${sport}:${date ?? "today"}`, old ? 3_600_000 : date ? 30_000 : 4000, async () => {
-    const r = await fetch(date ? `${ESPN[sport]}?dates=${date}` : ESPN[sport], { cache: "no-store", signal: AbortSignal.timeout(8000) });
+  const key = `espn:${sport}:${date ?? "today"}`;
+  // Pages with nothing under way or about to start can wait a minute.
+  const last = cache.get(key)?.v as GameView[] | undefined;
+  const quiet = isSoccer(sport) && !!last && !last.some((g) => g.status === "live" || (g.status === "scheduled" && g.startTs - Date.now() / 1000 < 600));
+  const ttl = old ? 3_600_000 : quiet ? 60_000 : date && !isSoccer(sport) ? 30_000 : 4000;
+  return cached(key, ttl, async () => {
+    const r = await fetch(date ? `${espnUrl(sport)}?dates=${date}` : espnUrl(sport), { cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error(`scoreboard unavailable (${r.status})`);
     const j = await r.json();
     return (j.events ?? []).map((e: any): GameView => {
@@ -127,20 +155,26 @@ async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
       const st = e.status;
       const state = st.type.state;
       const status = /POSTPONED|CANCEL/.test(st.type.name) ? "cancelled" : state === "post" ? "final" : state === "in" ? "live" : "scheduled";
-      const homeSpread = espnSpread(c.odds?.[0]?.details, h.team.abbreviation, a.team.abbreviation);
+      const soccer = isSoccer(sport);
+      const { homeSpread, total } = soccer
+        ? soccerLine(c.odds?.[0])
+        : { homeSpread: espnSpread(c.odds?.[0]?.details, h.team.abbreviation, a.team.abbreviation), total: undefined };
+      const clockSecs = soccer ? soccerHalfLeft(Number(st.period ?? 0), Number(st.clock ?? 0)) : Number(st.clock ?? 0);
+      const [homeColor, awayColor] = soccer ? teamColors(h.team, a.team) : [hex(h.team.color, "#7c3aed"), hex(a.team.color, "#f59e0b")];
+      // Soccer crests have versions drawn for dark backgrounds.
+      const logo = (u?: string) => (soccer ? u?.replace("/500/", "/500-dark/") : u);
       const homeScore = Number(h.score ?? 0);
       const awayScore = Number(a.score ?? 0);
-      const secsLeft = status === "scheduled" ? (sport === "nba" ? 2880 : 3600) : secondsRemaining(sport, st.period, Number(st.clock ?? 0));
       const p = status === "scheduled"
-        ? pregameHomeProb(sport, homeSpread)
-        : homeWinProb({ sport, homeScore, awayScore, secsLeft, homeSpread, final: status === "final" });
+        ? pregameHomeProb(sport, homeSpread, total)
+        : homeWinProb({ sport, homeScore, awayScore, secsLeft: secondsRemaining(sport, Number(st.period ?? 0), clockSecs), homeSpread, total, final: status === "final" });
       return {
         gameId: String(e.id), sport, home: displayAbbr(sport, h.team.abbreviation), away: displayAbbr(sport, a.team.abbreviation),
         homeName: h.team.shortDisplayName ?? h.team.name, awayName: a.team.shortDisplayName ?? a.team.name,
-        homeLogo: h.team.logo, awayLogo: a.team.logo, startTs: Math.floor(Date.parse(e.date) / 1000),
-        status, period: Number(st.period ?? 0), clock: st.type.shortDetail ?? st.displayClock, clockSecs: Number(st.clock ?? 0),
+        homeLogo: logo(h.team.logo), awayLogo: logo(a.team.logo), startTs: Math.floor(Date.parse(e.date) / 1000),
+        status, period: Number(st.period ?? 0), clock: soccer && status === "live" ? (/HALF/.test(st.type.name) ? "Halftime" : st.displayClock) : (st.type.shortDetail ?? st.displayClock), clockSecs,
         homeScore, awayScore, homeSpread, fairBps: Math.round(p * 10_000),
-        homeColor: hex(h.team.color, "#7c3aed"), awayColor: hex(a.team.color, "#f59e0b"),
+        homeColor, awayColor,
         homeRecord: h.records?.[0]?.summary, awayRecord: a.records?.[0]?.summary,
         homeLines: (h.linescores ?? []).map((l: any) => Number(l.value ?? 0)),
         awayLines: (a.linescores ?? []).map((l: any) => Number(l.value ?? 0)),
@@ -167,9 +201,6 @@ export function gamePda(cluster: Cluster, feedAuthority: PublicKey, gameId: stri
 
 /** Authority of the Vantline feed (the keeper wallet). Game accounts are PDAs under it. */
 const FEED_AUTHORITY = new PublicKey(process.env.SCOREFEED_AUTHORITY ?? "3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB");
-
-/** ScoreFeed's sport code for the NFL (see SPORT_CODE in the keeper). */
-const SPORT_NFL = 1;
 
 type SfRec = { pubkey: string; gameId: string; market: string; g: any };
 
@@ -253,8 +284,21 @@ export function marketName(g: { home: string; away: string; sport: Sport; startT
   return `${raw(g.home)} beats ${raw(g.away)}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
 }
 
-export async function listGames(cluster: Cluster, sports: Sport[] = ["nba", "nfl"], date?: string): Promise<GameView[]> {
-  return withChain(cluster, (await Promise.all(sports.map((s) => espnGames(s, date)))).flat());
+/** Scoreboards for a day. Without a date: the current slate, plus tomorrow's soccer, whose markets open a day early. */
+async function slate(sports: Sport[], date?: string): Promise<GameView[]> {
+  const now = Date.now() / 1000;
+  const pages = sports.flatMap((s): [Sport, string | undefined][] =>
+    date || !isSoccer(s) ? [[s, date]] : [[s, etDate(now)], [s, etDate(now + 86_400)]],
+  );
+  const got = await Promise.allSettled(pages.map(([s, d]) => espnGames(s, d)));
+  // One league being unavailable must not take the others down.
+  const failed = got.find((r) => r.status === "rejected") as PromiseRejectedResult | undefined;
+  if (failed && got.every((r) => r.status === "rejected")) throw failed.reason;
+  return got.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+}
+
+export async function listGames(cluster: Cluster, sports: Sport[] = ALL_SPORTS, date?: string): Promise<GameView[]> {
+  return withChain(cluster, await slate(sports, date));
 }
 
 /**
@@ -264,10 +308,10 @@ export async function listGames(cluster: Cluster, sports: Sport[] = ["nba", "nfl
 export async function listRecentGames(cluster: Cluster, days = 7): Promise<GameView[]> {
   const now = Date.now() / 1000;
   const dates = Array.from({ length: days }, (_, i) => etDate(now - (i + 1) * 86_400));
-  const sports: Sport[] = ["nba", "nfl"];
-  const today = await Promise.all(sports.map((s) => espnGames(s)));
+  const sports = ALL_SPORTS;
+  const today = await slate(sports);
   const past = await Promise.all(sports.flatMap((s) => dates.map((d) => espnGames(s, d).catch(() => [] as GameView[]))));
-  const byId = new Map([...past.flat(), ...today.flat()].map((g) => [g.gameId, g]));
+  const byId = new Map([...past.flat(), ...today].map((g) => [g.gameId, g]));
   return withChain(cluster, [...byId.values()]);
 }
 
@@ -278,7 +322,7 @@ export async function findGame(cluster: Cluster, id: string): Promise<GameView |
   if (now) return now;
   const rec = (await scoreFeedGames(cluster, [id]))[0];
   if (!rec) return null;
-  const sport: Sport = num(rec.g.sport) === SPORT_NFL ? "nfl" : "nba";
+  const sport = sportFromCode(num(rec.g.sport));
   return (await listGames(cluster, [sport], etDate(num(rec.g.startTs)))).find((g) => g.gameId === id) ?? null;
 }
 

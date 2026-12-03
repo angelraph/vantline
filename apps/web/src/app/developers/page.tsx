@@ -41,7 +41,7 @@ GET  /actions.json`}</Code>
         <ul>
           <li><code>GET /api/games?cluster=devnet</code> — today&apos;s games with score, clock, fair value and market state.</li>
           <li><code>GET /api/game/&lt;id&gt;</code> — one game plus its full on-chain history and shield records.</li>
-          <li><code>GET /api/scores?date=YYYYMMDD&amp;sports=nba,nfl</code> — scoreboard for any date.</li>
+          <li><code>GET /api/scores?date=YYYYMMDD&amp;sports=nba,nfl,soccer</code> — scoreboard for any date.</li>
           <li><code>GET /api/stats</code> — network totals read from chain.</li>
         </ul>
 

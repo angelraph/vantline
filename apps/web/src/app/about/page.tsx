@@ -20,7 +20,7 @@ export default function About() {
         <h2>What&apos;s next</h2>
         <ul>
           <li>More markets per game: halves, quarters and next-score.</li>
-          <li>More leagues: college basketball, the NHL and European football.</li>
+          <li>More leagues: college basketball, the NHL and international football.</li>
           <li>More independent score sources and keepers, with a public dispute flow.</li>
           <li>A shared liquidity vault across every game, with per-LP shield reporting.</li>
           <li>Native embeds inside wallets and sports media.</li>

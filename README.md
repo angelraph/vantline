@@ -12,7 +12,7 @@
 
 ## What it is
 
-Vantline runs an in-play market for every NBA and NFL game. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds and, on every verified score, sends **one Solana transaction** that:
+Vantline runs an in-play market for every NBA and NFL game, and for soccer in the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds and, on every verified score, sends **one Solana transaction** that:
 
 1. writes the score to the open **ScoreFeed** program,
 2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
@@ -50,7 +50,7 @@ For a game with a fraction `f` of regulation left, a current home margin `m` and
 P(home wins) = Φ( (m − s·f) / (σ·√f) )
 ```
 
-`σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
+`σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Soccer uses a goal model instead (`packages/model/src/soccer.ts`): expected goals from the three-way odds and the over/under line, Poisson arrivals, and a price refresh every time the fair value drifts by 2 points. A soccer market asks "does the home team win in 90 minutes?", so a draw settles it to NO. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
 
 ## Replay: shield on vs. off
 
@@ -67,7 +67,7 @@ cd keeper && npx tsx src/replay.ts
 - `init_feed(quorum, final_quorum)`: one feed per keeper authority.
 - `init_game`: one account per game, PDA `["game", feed, game_id]`.
 - `post_update`: sequence must be exactly `last + 1`, the period can't go backwards, and the update needs the live quorum.
-- `finalize`: needs the final quorum (two sources) and a non-tied score. Opens a 30-minute challenge window.
+- `finalize`: needs the final quorum (two sources). A tied basketball score is rejected; elsewhere a draw counts as "home did not win". Opens a 30-minute challenge window.
 - `correct_final`: official corrections, only inside the window.
 - `set_market`: links the pm-AMM market that settles on this game.
 
@@ -101,7 +101,7 @@ The keeper key is read from `keys/keeper-devnet.json` (created if missing). On d
 | `NEXT_PUBLIC_MAINNET_RPC` / `MAINNET_RPC` | web, keeper | Mainnet RPC |
 | `NEXT_PUBLIC_MAINNET_KEEPER_PUBKEY` | web | Finds mainnet markets opened by the keeper |
 | `SCOREFEED_AUTHORITY` | web | Feed authority whose game accounts are read (defaults to the devnet keeper) |
-| `SPORTS` | keeper | `nba`, `nfl` or `nba,nfl` |
+| `SPORTS` | keeper | `nba`, `nfl`, `soccer` (all six competitions) or a single league such as `epl`, comma-separated |
 | `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
 
 ### Building the program

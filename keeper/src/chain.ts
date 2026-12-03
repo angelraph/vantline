@@ -17,6 +17,7 @@ import {
 } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
 import type { ClusterConfig } from "@vantline/config";
+import { LEAGUES, type Sport } from "@vantline/model";
 
 const ROOT = join(__dirname, "..", "..");
 
@@ -32,7 +33,6 @@ export function loadScoreFeedIdl(): any {
   return JSON.parse(readFileSync(f, "utf8"));
 }
 
-export const SPORT_CODE = { nba: 0, nfl: 1 } as const;
 export const STATUS = { scheduled: 0, live: 1, final: 2, cancelled: 3 } as const;
 
 export function teamBytes(t: string): number[] {
@@ -102,13 +102,13 @@ export class Chain {
     return (this.feedProgram!.account as any).game.fetchNullable(this.gamePda(gameId));
   }
 
-  async initGame(a: { gameId: bigint; sport: keyof typeof SPORT_CODE; home: string; away: string; startTs: number; homeSpread: number }): Promise<PublicKey> {
+  async initGame(a: { gameId: bigint; sport: Sport; home: string; away: string; startTs: number; homeSpread: number }): Promise<PublicKey> {
     const game = this.gamePda(a.gameId);
     if (await this.connection.getAccountInfo(game)) return game;
     await this.feedProgram!.methods
       .initGame({
         gameId: new BN(a.gameId.toString()),
-        sport: SPORT_CODE[a.sport],
+        sport: LEAGUES[a.sport].code,
         home: teamBytes(a.home),
         away: teamBytes(a.away),
         startTs: new BN(a.startTs),

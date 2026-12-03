@@ -3,15 +3,7 @@ import { useCluster } from "@/lib/cluster";
 import { getClusterConfig } from "@vantline/config";
 import type { GameView, HistoryItem } from "@/lib/types";
 import { ago, pct, sourcesLabel } from "@/lib/format";
-
-function periodLabel(p?: number) {
-  if (!p) return "";
-  return p <= 4 ? `Q${p}` : p === 5 ? "OT" : `${p - 4}OT`;
-}
-function clockLabel(ms?: number) {
-  const s = Math.round((ms ?? 0) / 1000);
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
+import { clockText } from "./ui";
 
 /** Every on-chain record for this game, newest first, each linked to its transaction. */
 export function ProofFeed({ g, history }: { g: GameView; history: HistoryItem[] }) {
@@ -34,7 +26,7 @@ export function ProofFeed({ g, history }: { g: GameView; history: HistoryItem[] 
         <ul className="max-h-[480px] divide-y divide-line overflow-y-auto">
           {items.map((h) => (
             <li key={h.sig} className="toast-in flex items-start gap-3 px-5 py-3 text-[13px]">
-              <span className="tabular w-14 shrink-0 text-[11px] text-muted">{h.kind === "score" ? `${periodLabel(h.period)} ${clockLabel(h.clockMs)}` : ""}</span>
+              <span className="tabular w-14 shrink-0 text-[11px] text-muted">{h.kind === "score" ? clockText(g.sport, h.period, (h.clockMs ?? 0) / 1000) : ""}</span>
               <div className="min-w-0 flex-1">
                 {h.kind === "score" && (
                   <div className="flex flex-wrap items-baseline gap-x-2">

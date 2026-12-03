@@ -1,13 +1,8 @@
-import type { Sport } from "@vantline/model";
+import { LEAGUES, isSoccer, soccerHalfLeft, spreadFromMoneyline, type Sport } from "@vantline/model";
 import { FEED_TIMEOUT_MS, canonTeam, gameKey, type FeedGame, type GameStatus } from "./types";
 
-const PATHS: Record<Sport, string> = {
-  nba: "basketball/nba",
-  nfl: "football/nfl",
-};
-
 export function espnUrl(sport: Sport, yyyymmdd?: string): string {
-  const base = `https://site.api.espn.com/apis/site/v2/sports/${PATHS[sport]}/scoreboard`;
+  const base = `https://site.api.espn.com/apis/site/v2/sports/${LEAGUES[sport].espn}/scoreboard`;
   return yyyymmdd ? `${base}?dates=${yyyymmdd}` : base;
 }
 
@@ -31,6 +26,14 @@ export function parseEspnSpread(details: string | undefined, home: string, away:
   return undefined;
 }
 
+/** Soccer odds are a three-way moneyline plus an over/under, turned into a goal line for the model. */
+export function parseSoccerOdds(odds: any): { homeSpread?: number; total?: number } {
+  if (!odds) return {};
+  const total = Number(odds.overUnder) > 0 ? Number(odds.overUnder) : undefined;
+  const price = (side: "home" | "away") => odds.moneyline?.[side]?.close?.odds ?? odds.moneyline?.[side]?.open?.odds ?? odds[`${side}TeamOdds`]?.moneyLine;
+  return { total, homeSpread: spreadFromMoneyline({ home: price("home"), draw: odds.drawOdds?.moneyLine, away: price("away") }, total) };
+}
+
 export function parseEspn(sport: Sport, json: any, seenAt = Date.now()): FeedGame[] {
   const out: FeedGame[] = [];
   for (const e of json?.events ?? []) {
@@ -39,13 +42,15 @@ export function parseEspn(sport: Sport, json: any, seenAt = Date.now()): FeedGam
     const home = c.competitors.find((t: any) => t.homeAway === "home");
     const away = c.competitors.find((t: any) => t.homeAway === "away");
     if (!home || !away) continue;
-    const h = canonTeam(home.team.abbreviation);
-    const a = canonTeam(away.team.abbreviation);
+    const h = canonTeam(home.team.abbreviation, sport);
+    const a = canonTeam(away.team.abbreviation, sport);
     const start = Date.parse(e.date);
     // Key on the US (ET) calendar date, matching CBS's NBA_YYYYMMDD_AWAY@HOME codes.
     const et = new Date(start - 5 * 3600_000);
     const ymd = `${et.getUTCFullYear()}${String(et.getUTCMonth() + 1).padStart(2, "0")}${String(et.getUTCDate()).padStart(2, "0")}`;
     const st = e.status ?? c.status;
+    const period = Number(st.period ?? 0);
+    const line = isSoccer(sport) ? parseSoccerOdds(c.odds?.[0]) : { homeSpread: parseEspnSpread(c.odds?.[0]?.details, h, a) };
     out.push({
       source: "espn",
       sport,
@@ -55,11 +60,11 @@ export function parseEspn(sport: Sport, json: any, seenAt = Date.now()): FeedGam
       homeScore: Number(home.score ?? 0),
       awayScore: Number(away.score ?? 0),
       status: mapStatus(st.type.state, st.type.name),
-      period: Number(st.period ?? 0),
-      clockSecs: Number(st.clock ?? 0),
+      period,
+      clockSecs: isSoccer(sport) ? soccerHalfLeft(period, Number(st.clock ?? 0)) : Number(st.clock ?? 0),
       providerId: String(e.id),
       startTs: Math.floor(start / 1000),
-      homeSpread: parseEspnSpread(c.odds?.[0]?.details, h, a),
+      ...line,
       seenAt,
     });
   }

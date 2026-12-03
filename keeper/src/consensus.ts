@@ -1,3 +1,4 @@
+import { canTie } from "@vantline/model";
 import { SOURCE_BIT, type FeedGame, type SourceId } from "./feeds/types";
 
 /**
@@ -58,7 +59,7 @@ export class ConsensusBook {
     if (finals.length >= this.finalQuorum) {
       const a = finals[0];
       const same = finals.every((g) => g.homeScore === a.homeScore && g.awayScore === a.awayScore);
-      if (same && a.homeScore !== a.awayScore) {
+      if (same && (a.homeScore !== a.awayScore || canTie(a.sport))) {
         final = { homeScore: a.homeScore, awayScore: a.awayScore, sources: finals.reduce((b, g) => b | SOURCE_BIT[g.source], 0) };
       } else finalConflict = true;
     }

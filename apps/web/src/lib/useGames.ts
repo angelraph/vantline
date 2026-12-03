@@ -75,7 +75,7 @@ export function useGame(id: string) {
   return usePoll<{ game: GameView; history: HistoryItem[]; ts: number }>(`/api/game/${id}?cluster=${cluster}`, 4000);
 }
 
-export function useScores(date: string | null, sports = "nba,nfl") {
+export function useScores(date: string | null, sports = "nba,nfl,soccer") {
   const { cluster } = useCluster();
   const q = new URLSearchParams({ cluster, sports });
   if (date) q.set("date", date);

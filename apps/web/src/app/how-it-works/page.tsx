@@ -54,6 +54,8 @@ export default function HowItWorks() {
           </p>
           <p>Early in the game the line dominates and a basket barely moves the price. In the last two minutes one possession can swing it by 20 points. The model and the pool both account for that.</p>
 
+          <p>Soccer scores are too rare for that formula, so those markets count goals instead. The bookmakers&apos; three-way odds and goal line say how many goals each side is expected to score, and the chance that the home team finishes ahead follows from the score and the time left. A draw is not a home win. Because a match can go a long time without a goal, the price is also refreshed as the clock runs down.</p>
+
           <h2>Why the pm-AMM</h2>
           <p>
             The pm-AMM was designed by Paradigm for exactly this kind of outcome. Its price is <code>Φ((y − x) / L)</code> and, in the dynamic version, the liquidity parameter shrinks with the square root of the time left. That matches how a game clock compresses uncertainty, so liquidity providers lose value at a steady, predictable rate instead of all at once near the end.

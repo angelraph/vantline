@@ -12,6 +12,9 @@
  * so every price maps to exactly one reserve point on the curve.
  */
 
+import { SOCCER_SPORTS, canTie, isSoccer, type SoccerLeague, type Sport } from "./leagues";
+import { SOCCER_STOPPAGE_SECS, goalRates, poissonHomeWin } from "./soccer";
+
 // ---------- normal distribution ----------
 
 export function phi(z: number): number {
@@ -52,8 +55,6 @@ export function phiInv(p: number): number {
 
 // ---------- sports ----------
 
-export type Sport = "nba" | "nfl";
-
 export interface SportSpec {
   /** Regulation length in seconds. */
   regulationSecs: number;
@@ -64,17 +65,23 @@ export interface SportSpec {
   sigma: number;
 }
 
+/** Two 45-minute halves plus an allowance for stoppage time. sigma is only used by the US sports. */
+const SOCCER_SPEC: SportSpec = { regulationSecs: 5400 + SOCCER_STOPPAGE_SECS, periods: 2, periodSecs: 2700, overtimeSecs: 900, sigma: 1.7 };
+
 export const SPORTS: Record<Sport, SportSpec> = {
   // NBA final-margin sd vs closing spread ~ 12 pts (Stern 1994; ~11.5-13 in modern samples).
   nba: { regulationSecs: 2880, periods: 4, periodSecs: 720, overtimeSecs: 300, sigma: 12 },
   // NFL final-margin sd vs closing spread ~ 13.5 pts.
   nfl: { regulationSecs: 3600, periods: 4, periodSecs: 900, overtimeSecs: 600, sigma: 13.5 },
+  ...(Object.fromEntries(SOCCER_SPORTS.map((s) => [s, SOCCER_SPEC])) as Record<SoccerLeague, SportSpec>),
 };
 
 /** Seconds of play remaining, given period (1-based) and seconds left in that period. */
 export function secondsRemaining(sport: Sport, period: number, clockSecs: number): number {
   const s = SPORTS[sport];
   if (period <= 0) return s.regulationSecs;
+  // Stoppage time follows the last half, so the match is never "over" before the final whistle.
+  if (isSoccer(sport)) return Math.max(0, s.periods - period) * s.periodSecs + clockSecs + SOCCER_STOPPAGE_SECS;
   if (period <= s.periods) return (s.periods - period) * s.periodSecs + clockSecs;
   return clockSecs; // overtime: only the current OT period remains
 }
@@ -99,16 +106,22 @@ export interface GameState {
   secsLeft: number;
   /** Home team's pregame line, sportsbook convention: -3.5 = home favoured by 3.5. */
   homeSpread: number;
+  /** Soccer: expected goals in the whole match (the over/under line). */
+  total?: number;
   final?: boolean;
 }
 
-/** Probability the HOME team wins. */
+/** Probability the HOME team wins. A draw is not a home win. */
 export function homeWinProb(g: GameState): number {
   const s = SPORTS[g.sport];
   const margin = g.homeScore - g.awayScore;
-  if (g.final) return margin > 0 ? 1 : margin < 0 ? 0 : 0.5;
+  if (g.final) return margin > 0 ? 1 : margin < 0 || canTie(g.sport) ? 0 : 0.5;
   // Fraction of a regulation game left; overtime keeps f small but positive.
   const f = Math.max(g.secsLeft, 0) / s.regulationSecs;
+  if (isSoccer(g.sport)) {
+    const r = goalRates(g.homeSpread, g.total);
+    return poissonHomeWin(margin, r.home * f, r.away * f);
+  }
   const drift = -g.homeSpread * f; // expected remaining home margin
   const sd = s.sigma * Math.sqrt(f);
   if (sd < 1e-6) return margin > 0 ? 1 : margin < 0 ? 0 : 0.5;
@@ -122,8 +135,8 @@ export function toSeedBps(p: number): number {
 }
 
 /** Pregame probability from the spread alone. */
-export function pregameHomeProb(sport: Sport, homeSpread: number): number {
-  return homeWinProb({ sport, homeScore: 0, awayScore: 0, secsLeft: SPORTS[sport].regulationSecs, homeSpread });
+export function pregameHomeProb(sport: Sport, homeSpread: number, total?: number): number {
+  return homeWinProb({ sport, homeScore: 0, awayScore: 0, secsLeft: SPORTS[sport].regulationSecs, homeSpread, total });
 }
 
 // ---------- pm-AMM curve ----------
@@ -218,3 +231,5 @@ export function lEffAt(lZero: number, endTs: number, nowTs: number): number {
   return lZero * Math.sqrt(Math.max(endTs - nowTs, 0));
 }
 export * from "./replay";
+export * from "./leagues";
+export * from "./soccer";

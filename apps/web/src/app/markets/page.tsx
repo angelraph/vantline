@@ -3,12 +3,13 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useGames } from "@/lib/useGames";
 import { useCluster } from "@/lib/cluster";
+import { ALL_SPORTS, LEAGUES, isSoccer } from "@vantline/model";
 import type { GameView } from "@/lib/types";
 import { MarketRow, PriceButton, RowLink } from "@/components/MarketRow";
 import { LiveBadge, Score, TeamBadge, homeProbBps, statusText } from "@/components/ui";
 import { pct, usd } from "@/lib/format";
 
-type Rail = "all" | "live" | "nba" | "nfl" | "soon" | "settled";
+type Rail = "all" | "live" | "nba" | "nfl" | "soccer" | "soon" | "settled";
 type Sort = "trending" | "liquidity" | "soon" | "competitive" | "newest";
 type Status = "active" | "resolved" | "all";
 
@@ -17,7 +18,8 @@ const RAIL: { v: Rail; label: string; icon: string }[] = [
   { v: "all", label: "All", icon: "M4 6h16M4 12h16M4 18h16" },
   { v: "nba", label: "NBA", icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm-9 9h18M12 3v18M5.6 5.6c3 3 3 9.8 0 12.8m12.8-12.8c-3 3-3 9.8 0 12.8" },
   { v: "nfl", label: "NFL", icon: "M5 19c-1-6 2-13 14-14 1 6-2 13-14 14ZM9 15l6-6m-4 0 2 2m-4 0 2 2" },
-  { v: "soon", label: "Tip-off soon", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2" },
+  { v: "soccer", label: "Soccer", icon: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Zm0 5.2 3.6 2.6-1.4 4.3H9.8l-1.4-4.3L12 8.2Zm0 0V3.2m3.6 7.6 4.9-1.6m-6.3 5.9 3 4.1m-7.4-4.1-3 4.1m1.6-8.4L3.5 9.2" },
+  { v: "soon", label: "Starting soon", icon: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18Zm0-13v4l3 2" },
   { v: "settled", label: "Settled", icon: "m5 12 4 4 10-10" },
 ];
 
@@ -34,6 +36,7 @@ export default function Markets() {
     let l = games.filter((g) => {
       if (rail === "live") return g.status === "live";
       if (rail === "nba" || rail === "nfl") return g.sport === rail;
+      if (rail === "soccer") return isSoccer(g.sport);
       if (rail === "soon") return g.status === "scheduled";
       if (rail === "settled") return g.status === "final";
       return true;
@@ -54,7 +57,7 @@ export default function Markets() {
   }, [games, rail, sort, status]);
 
   const featured = games.find((g) => g.status === "live" && g.market) ?? games.find((g) => g.market && g.status === "scheduled");
-  const groups = (["nba", "nfl"] as const).map((s) => ({ s, items: list.filter((g) => g.sport === s) })).filter((x) => x.items.length);
+  const groups = ALL_SPORTS.map((s) => ({ s, items: list.filter((g) => g.sport === s) })).filter((x) => x.items.length);
 
   return (
     <div className="mx-auto max-w-7xl px-4 pb-10 pt-6 sm:px-6">
@@ -98,8 +101,8 @@ export default function Markets() {
           {groups.map(({ s, items }) => (
             <section key={s} className="mb-8">
               <div className="mb-3 flex items-center gap-3 rounded-xl bg-panel-2 px-4 py-2.5">
-                <span className="text-[12px] font-bold uppercase tracking-[0.14em]">{s === "nba" ? "Basketball · NBA" : "Football · NFL"}</span>
-                <span className="text-[12px] text-dim">{items.length} {items.length === 1 ? "game" : "games"}</span>
+                <span className="text-[12px] font-bold uppercase tracking-[0.14em]">{s === "nba" ? "Basketball" : s === "nfl" ? "Football" : LEAGUES[s].region} · {LEAGUES[s].label}</span>
+                <span className="shrink-0 text-[12px] text-dim">{items.length} {items.length === 1 ? "game" : "games"}</span>
                 {items.some((g) => g.status === "live") && <LiveBadge />}
                 <Link href={`/scores?league=${s}`} className="ml-auto text-[12px] font-semibold text-muted hover:text-text">Scoreboard</Link>
               </div>
@@ -111,7 +114,7 @@ export default function Markets() {
           {data && list.length === 0 && (
             <div className="card p-10 text-center">
               <p className="font-semibold">Nothing here right now.</p>
-              <p className="mt-1 text-[14px] text-muted">Markets open 90 minutes before each NBA tip-off and about a day before NFL kickoffs. Try another filter or check the scoreboard.</p>
+              <p className="mt-1 text-[14px] text-muted">Markets open 90 minutes before each NBA tip-off and about a day before NFL and soccer kickoffs. Try another filter or check the scoreboard.</p>
             </div>
           )}
         </div>
@@ -134,7 +137,7 @@ export default function Markets() {
           <div className="card overflow-hidden">
             <div className="bg-brand-grad px-4 py-3 text-[13px] font-bold text-white">Why prices move</div>
             <p className="p-4 text-[13px] leading-relaxed text-muted">
-              Every verified basket is written to Solana, and the pool is moved to the new fair price in the same transaction. Snipers can&apos;t trade the old price, so the value stays with liquidity providers.
+              Every verified score is written to Solana, and the pool is moved to the new fair price in the same transaction. Snipers can&apos;t trade the old price, so the value stays with liquidity providers.
               <Link href="/how-it-works" className="mt-2 block font-semibold text-text hover:underline">How it works →</Link>
             </p>
           </div>
@@ -156,7 +159,7 @@ function Featured({ g }: { g: GameView }) {
           <div>
             <div className="text-[12px] font-semibold text-muted">{g.awayRecord ?? "Away"}</div>
             <div className="font-display text-xl font-bold italic sm:text-2xl">{g.awayName}</div>
-            <div className="tabular text-[14px] font-bold text-muted">{pct(10_000 - p)} to win</div>
+            <div className="tabular text-[14px] font-bold text-muted">{pct(10_000 - p)} {isSoccer(g.sport) ? "win or draw" : "to win"}</div>
           </div>
         </div>
         <div className="text-center">

@@ -14,6 +14,7 @@ import { ComputeBudgetProgram, Connection, PublicKey, Transaction } from "@solan
 import { createAssociatedTokenAccountIdempotentInstruction, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { getClusterConfig, type Cluster } from "@vantline/config";
+import { isSoccer } from "@vantline/model";
 import { findGame, type GameView } from "@/lib/server/data";
 import { minOutput, quoteSwap } from "@/lib/pm-amm-helpers";
 
@@ -41,26 +42,27 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const g = await findGame(cluster, id).catch(() => null);
   if (!g) return Response.json({ message: "Game not found" }, { status: 404, headers: headers(cluster) });
   const price = g.market?.priceBps ?? g.fairBps;
-  const score = g.status === "scheduled" ? (g.sport === "nfl" ? "Kickoff soon" : "Tip-off soon") : `${g.away} ${g.awayScore} - ${g.homeScore} ${g.home} · ${g.clock}`;
+  const score = g.status === "scheduled" ? (g.sport === "nba" ? "Tip-off soon" : "Kickoff soon") : `${g.away} ${g.awayScore} - ${g.homeScore} ${g.home} · ${g.clock}`;
   const base = `${origin}/api/actions/game/${id}?cluster=${cluster}`;
   const live = isOpen(g);
+  const no = isSoccer(g.sport) ? `${g.away} or draw` : g.away;
   const body: ActionGetResponse = {
     type: "action",
     icon: `${origin}/api/og/game/${id}?cluster=${cluster}`,
     title: `${g.awayName} @ ${g.homeName} — live market`,
-    description: `${score}. Market: ${g.home} ${pct(price)} / ${g.away} ${pct(10_000 - price)}. Fair (model): ${g.home} ${pct(g.fairBps)}. Prices move with every score on Solana${cluster === "devnet" ? " devnet (test USDC)" : ""}.`,
+    description: `${score}. Market: ${g.home} ${pct(price)} / ${no} ${pct(10_000 - price)}. Fair (model): ${g.home} ${pct(g.fairBps)}. Prices move with every score on Solana${cluster === "devnet" ? " devnet (test USDC)" : ""}.`,
     label: live ? "Trade" : "Market closed",
     disabled: !live,
     links: {
       actions: [
         { type: "transaction", label: `${g.home} wins · $5`, href: `${base}&side=home&amount=5` },
-        { type: "transaction", label: `${g.away} wins · $5`, href: `${base}&side=away&amount=5` },
+        { type: "transaction", label: `${isSoccer(g.sport) ? no : `${g.away} wins`} · $5`, href: `${base}&side=away&amount=5` },
         {
           type: "transaction",
           label: "Buy",
           href: `${base}&side={side}&amount={amount}`,
           parameters: [
-            { type: "select", name: "side", label: "Team", required: true, options: [{ label: g.home, value: "home" }, { label: g.away, value: "away" }] },
+            { type: "select", name: "side", label: "Team", required: true, options: [{ label: g.home, value: "home" }, { label: no, value: "away" }] },
             { type: "number", name: "amount", label: "USDC amount", required: true, min: 1, max: 500 },
           ],
         },
@@ -108,7 +110,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       fields: {
         type: "transaction",
         transaction: tx,
-        message: `Buying ${g[side === "home" ? "home" : "away"]} with ${amount} USDC (2% pm-AMM fee included).`,
+        message: `Buying ${side === "home" ? g.home : isSoccer(g.sport) ? `${g.away} or draw` : g.away} with ${amount} USDC (2% pm-AMM fee included).`,
       },
     });
     return Response.json(payload, { headers: headers(cluster) });

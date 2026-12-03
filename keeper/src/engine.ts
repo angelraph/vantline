@@ -1,21 +1,31 @@
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { homeWinProb, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
+import { homeWinProb, isSoccer, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
 import type { Chain } from "./chain";
 import { STATUS } from "./chain";
 import type { ConsensusBook, Consensus } from "./consensus";
+import type { FeedGame } from "./feeds/types";
 import { marketState, minOutput, quoteSwap } from "./pm-amm-helpers";
+
+/** YES pays only for "home": a draw settles the market to NO. */
+export type Outcome = "home" | "away" | "draw";
+const outcome = (home: number, away: number): Outcome => (home > away ? "home" : home < away ? "away" : "draw");
+
+/** Soccer prices drift with the clock even when nobody scores: refresh after this much (bps). */
+const DRIFT_BPS = 200;
 
 /** Persistent per-game keeper state (also read by the web app's API). */
 export interface GameRecord {
   key: string;
   gameId: string;
-  sport: "nba" | "nfl";
+  sport: Sport;
   home: string;
   away: string;
   startTs: number;
   homeSpread: number;
+  /** Soccer: expected goals in the match when the market opened. */
+  total?: number;
   gamePda?: string;
   market?: string;
   marketEndTs?: number;
@@ -30,7 +40,7 @@ export interface GameRecord {
   lastFairBps: number;
   status: "scheduled" | "live" | "final" | "resolved" | "cancelled";
   finalTs?: number;
-  winner?: "home" | "away";
+  winner?: Outcome;
   /** Value captured by the score shield, USDC (6dp raw units). */
   lvrCaptured: number;
   rebalances: number;
@@ -42,6 +52,8 @@ export interface EngineOptions {
   liquidityUsdc: number;
   /** USDC per side used to seed the keeper's YES/NO shield inventory (human units). */
   inventoryUsdc: number;
+  /** Per-sport override of the two amounts above. */
+  sizeBySport?: Partial<Record<Sport, { liquidityUsdc: number; inventoryUsdc: number }>>;
   /** Create markets this many seconds before tip-off. */
   leadSecs: number;
   /** Per-sport override of leadSecs (e.g. open NFL markets a day ahead). */
@@ -194,7 +206,7 @@ export class Engine {
       g.lastAway = Number(acct.awayScore);
       g.status = "final";
       g.finalTs = Number(acct.finalTs);
-      g.winner = g.lastHome > g.lastAway ? "home" : "away";
+      g.winner = outcome(g.lastHome, g.lastAway);
       g.lastFairBps = g.winner === "home" ? 10_000 : 0;
     } else if (g.seq !== Number(acct.seq)) {
       g.seq = Number(acct.seq);
@@ -213,7 +225,7 @@ export class Engine {
     // Settlement needs only the recorded final, so it goes ahead even when the feeds are down.
     if (g?.status === "final") {
       if (g.market && g.finalTs && g.marketEndTs && now >= g.finalTs + this.opt.challengeSecs && now >= g.marketEndTs) {
-        if (c?.final && (c.final.homeScore > c.final.awayScore ? "home" : "away") !== g.winner) {
+        if (c?.final && outcome(c.final.homeScore, c.final.awayScore) !== g.winner) {
           this.once(`winner:${key}`, `${key}: feeds now disagree with the recorded winner, not settling`);
           return;
         }
@@ -227,8 +239,8 @@ export class Engine {
       if (meta.status !== "scheduled" && meta.status !== "live") return; // only track games we saw before they ended
       g = this.games[key] = {
         key, gameId: meta.providerId, sport: meta.sport, home: meta.home, away: meta.away,
-        startTs: meta.startTs, homeSpread: meta.homeSpread ?? 0, seq: 0, lastHome: 0, lastAway: 0,
-        lastPeriod: 0, lastFairBps: toSeedBps(pregameHomeProb(meta.sport, meta.homeSpread ?? 0)),
+        startTs: meta.startTs, homeSpread: meta.homeSpread ?? 0, total: meta.total, seq: 0, lastHome: 0, lastAway: 0,
+        lastPeriod: 0, lastFairBps: toSeedBps(pregameHomeProb(meta.sport, meta.homeSpread ?? 0, meta.total)),
         status: "scheduled", lvrCaptured: 0, rebalances: 0,
       };
       this.save();
@@ -240,11 +252,17 @@ export class Engine {
       this.save();
       this.event("reinstated", g);
     }
-    if (meta.homeSpread !== undefined && g.status === "scheduled" && !g.market) g.homeSpread = meta.homeSpread;
+    if (meta.homeSpread !== undefined && g.status === "scheduled" && !g.market) {
+      g.homeSpread = meta.homeSpread;
+      g.total = meta.total;
+    }
 
     // 1. Market + on-chain game, shortly before tip-off (or immediately if already live).
     const lead = this.opt.leadSecsBySport?.[g.sport] ?? this.opt.leadSecs;
-    if (!g.market && now >= g.startTs - lead && c.fast.status !== "final") {
+    // A soccer match CBS doesn't list under the same teams could never reach its final quorum, and
+    // one without odds would open at a guess, so those stay closed.
+    const eligible = !isSoccer(g.sport) || (c.agreeing.length >= 2 && (!!g.openTried || meta.homeSpread !== undefined));
+    if (!g.market && eligible && now >= g.startTs - lead && c.fast.status !== "final") {
       await this.openMarket(g, now);
     }
     if (!g.market) return;
@@ -266,15 +284,26 @@ export class Engine {
     // 3. Live score change -> post + shield rebalance in ONE transaction.
     if (c.fast.status === "live" && c.fast.period > 0) {
       const f = c.fast;
-      const changed = f.homeScore !== g.lastHome || f.awayScore !== g.lastAway || f.period !== g.lastPeriod;
+      const changed = f.homeScore !== g.lastHome || f.awayScore !== g.lastAway || f.period !== g.lastPeriod || (isSoccer(g.sport) && Math.abs(this.fair(g, f) * 10_000 - g.lastFairBps) >= DRIFT_BPS);
       // The program rejects a period that goes backwards, so wait for the feed to catch up.
       if (changed && f.period >= g.lastPeriod) await this.onScore(g, c, now);
     }
   }
 
+  private fair(g: GameRecord, f: FeedGame): number {
+    return homeWinProb({
+      sport: g.sport, homeScore: f.homeScore, awayScore: f.awayScore, homeSpread: g.homeSpread, total: g.total,
+      secsLeft: secondsRemaining(g.sport, f.period, f.clockSecs),
+    });
+  }
+
+  private size(sport: Sport) {
+    return this.opt.sizeBySport?.[sport] ?? this.opt;
+  }
+
   private async openMarket(g: GameRecord, now: number) {
     const chain = this.chain;
-    const seedBps = toSeedBps(pregameHomeProb(g.sport, g.homeSpread));
+    const seedBps = toSeedBps(pregameHomeProb(g.sport, g.homeSpread, g.total));
     const endTs = Math.max(g.startTs + (this.opt.marketSecsBySport?.[g.sport] ?? this.opt.marketSecsAfterStart), now + 600);
     const date = new Date(g.startTs * 1000 - 5 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
     const name = `${g.home} beats ${g.away}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
@@ -299,7 +328,8 @@ export class Engine {
       this.opt.log(`[dry] open market ${name} seed=${seedBps}`);
       return;
     }
-    const need = (this.opt.liquidityUsdc + 2 * this.opt.inventoryUsdc) * 1_000_000;
+    const size = this.size(g.sport);
+    const need = (size.liquidityUsdc + 2 * size.inventoryUsdc) * 1_000_000;
     if ((await chain.usdcBalance()) < need) {
       this.once(`usdc:${g.key}`, `waiting to open ${g.away}@${g.home}: needs ${need / 1e6} USDC`);
       this.backoff.set(g.key, Date.now() + 60_000);
@@ -316,10 +346,10 @@ export class Engine {
     } else {
       g.openTried = true;
       this.save();
-      const res = await chain.pm.send.createMarket({ name, durationSecs: endTs - now, initialPriceBps: seedBps, depositUsdc: this.opt.liquidityUsdc });
+      const res = await chain.pm.send.createMarket({ name, durationSecs: endTs - now, initialPriceBps: seedBps, depositUsdc: size.liquidityUsdc });
       g.market = res.marketPda;
       g.marketEndTs = endTs;
-      this.event("market_opened", g, { name, seedBps, endTs, sig: res.signature, liquidityUsdc: this.opt.liquidityUsdc });
+      this.event("market_opened", g, { name, seedBps, endTs, sig: res.signature, liquidityUsdc: size.liquidityUsdc });
     }
     g.lastFairBps = seedBps;
     g.setup = {};
@@ -338,9 +368,10 @@ export class Engine {
       this.event("market_linked", g, { sig });
     }
     // Seed the shield's YES/NO inventory (keeper is market creator: half the 2% fee comes back).
-    if (this.opt.inventoryUsdc > 0) {
+    const { inventoryUsdc } = this.size(g.sport);
+    if (inventoryUsdc > 0) {
       const p = g.lastFairBps / 10_000;
-      const total = this.opt.inventoryUsdc * 2 * 1_000_000;
+      const total = inventoryUsdc * 2 * 1_000_000;
       const bal = await chain.outcomeBalances(market);
       for (const [side, dir, share] of [["yes", "usdcToYes", p], ["no", "usdcToNo", 1 - p]] as const) {
         if (s[side]) continue;
@@ -362,8 +393,7 @@ export class Engine {
   private async onScore(g: GameRecord, c: Consensus, now: number) {
     const chain = this.chain;
     const f = c.fast;
-    const secsLeft = secondsRemaining(g.sport, f.period, f.clockSecs);
-    const fair = homeWinProb({ sport: g.sport, homeScore: f.homeScore, awayScore: f.awayScore, secsLeft, homeSpread: g.homeSpread });
+    const fair = this.fair(g, f);
     const fairBps = Math.round(fair * 10_000);
     const market = new PublicKey(g.market!);
     const ixs: TransactionInstruction[] = [];
@@ -438,7 +468,7 @@ export class Engine {
     g.lastAway = fin.awayScore;
     g.status = "final";
     g.finalTs = Math.floor(Date.now() / 1000);
-    g.winner = fin.homeScore > fin.awayScore ? "home" : "away";
+    g.winner = outcome(fin.homeScore, fin.awayScore);
     g.lastFairBps = g.winner === "home" ? 10_000 : 0;
     this.save();
     this.event("final", g, { sig, home: fin.homeScore, away: fin.awayScore, sources: fin.sources, settlesAt: g.finalTs + this.opt.challengeSecs });
@@ -470,9 +500,10 @@ export class Engine {
   private async topUpInventory(g: GameRecord, market: PublicKey) {
     const chain = this.chain;
     const bal = await chain.outcomeBalances(market);
-    const low = 8_000_000;
+    const { inventoryUsdc } = this.size(g.sport);
+    const low = Math.min(8_000_000, inventoryUsdc * 400_000);
     if (Math.min(bal.yes, bal.no) >= low) return;
-    const total = Math.min(this.opt.inventoryUsdc, Math.floor(bal.usdc / 1e6) - 5) * 1_000_000;
+    const total = Math.min(inventoryUsdc, Math.floor(bal.usdc / 1e6) - 5) * 1_000_000;
     if (total < 5_000_000) return;
     for (const dir of ["usdcToYes", "usdcToNo"] as const) {
       const m = await chain.pm.fetchMarket(market);

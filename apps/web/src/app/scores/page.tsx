@@ -2,12 +2,13 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { useScores } from "@/lib/useGames";
+import { ALL_SPORTS, LEAGUES, SPORTS, isSoccer, isSport, type Sport } from "@vantline/model";
 import type { GameView } from "@/lib/types";
 import { LiveDot, Pills, Score, TeamBadge, homeProbBps, statusText } from "@/components/ui";
 import { pct } from "@/lib/format";
 
 type Filter = "all" | "live" | "finished" | "scheduled";
-type League = "all" | "nba" | "nfl";
+type League = "all" | Sport;
 
 /** YYYYMMDD in US Eastern time, offset by n days. */
 function etDate(offset: number) {
@@ -42,7 +43,7 @@ export default function Scores() {
   const { fav, toggle } = useFavorites();
   useEffect(() => {
     const l = new URLSearchParams(location.search).get("league");
-    if (l === "nba" || l === "nfl") setLeague(l);
+    if (l && isSport(l)) setLeague(l);
   }, []);
   const { data, error } = useScores(offset === 0 ? null : etDate(offset));
   const games = data?.games ?? [];
@@ -64,7 +65,7 @@ export default function Scores() {
     return true;
   });
   const favGames = shown.filter((g) => fav.includes(g.gameId));
-  const leagues = (["nba", "nfl"] as const).map((s) => ({ s, items: shown.filter((g) => g.sport === s) })).filter((x) => x.items.length);
+  const leagues = ALL_SPORTS.map((s) => ({ s, items: shown.filter((g) => g.sport === s) })).filter((x) => x.items.length);
 
   return (
     <div className="mx-auto max-w-7xl px-4 pb-10 pt-6 sm:px-6">
@@ -73,12 +74,12 @@ export default function Scores() {
         <aside className="hidden lg:block">
           <div className="card sticky top-24 p-3">
             <h3 className="px-2 pb-2 text-[11px] font-bold uppercase tracking-[0.14em] text-dim">Pinned leagues</h3>
-            {([["all", "All leagues"], ["nba", "NBA"], ["nfl", "NFL"]] as [League, string][]).map(([v, l]) => {
+            {([["all", "All leagues"], ...ALL_SPORTS.map((s) => [s, LEAGUES[s].label])] as [League, string][]).map(([v, l]) => {
               const n = v === "all" ? games.length : games.filter((g) => g.sport === v).length;
               const live = (v === "all" ? games : games.filter((g) => g.sport === v)).some((g) => g.status === "live");
               return (
                 <button key={v} onClick={() => setLeague(v)} className={`flex w-full items-center gap-2 rounded-lg px-2 py-2 text-[13px] font-semibold transition ${league === v ? "bg-brand/15 text-text" : "text-muted hover:bg-panel-2 hover:text-text"}`}>
-                  <span className="w-4 text-center">{v === "nba" ? "🏀" : v === "nfl" ? "🏈" : "★"}</span>
+                  <span className="w-4 text-center">{v === "nba" ? "🏀" : v === "nfl" ? "🏈" : v === "all" ? "★" : "⚽"}</span>
                   <span className="flex-1 text-left">{l}</span>
                   {live && <LiveDot />}
                   <span className="text-[11px] text-dim">{n}</span>
@@ -116,9 +117,9 @@ export default function Scores() {
                 { v: "scheduled", label: "Scheduled", count: counts.scheduled },
               ]}
             />
-            <div className="flex gap-1.5 lg:hidden">
-              {(["all", "nba", "nfl"] as League[]).map((v) => (
-                <button key={v} onClick={() => setLeague(v)} className={`rounded-full px-3 py-1.5 text-[12px] font-bold uppercase ${league === v ? "bg-brand/20 text-text" : "bg-panel-2 text-muted"}`}>{v}</button>
+            <div className="no-scrollbar flex max-w-full gap-1.5 overflow-x-auto lg:hidden">
+              {(["all", ...ALL_SPORTS] as League[]).map((v) => (
+                <button key={v} onClick={() => setLeague(v)} className={`shrink-0 rounded-full px-3 py-1.5 text-[12px] font-bold ${league === v ? "bg-brand/20 text-text" : "bg-panel-2 text-muted"}`}>{v === "all" ? "All" : LEAGUES[v].label}</button>
               ))}
             </div>
           </div>
@@ -132,7 +133,7 @@ export default function Scores() {
           {leagues.map(({ s, items }) => (
             <LeagueBlock
               key={s}
-              title={s === "nba" ? "USA · NBA" : "USA · NFL"}
+              title={`${LEAGUES[s].region} · ${LEAGUES[s].label}`}
               items={items}
               fav={fav}
               toggle={toggle}
@@ -149,7 +150,8 @@ export default function Scores() {
 }
 
 function LeagueBlock({ title, items, fav, toggle, collapsed, onCollapse }: { title: string; items: GameView[]; fav: string[]; toggle: (id: string) => void; collapsed: boolean; onCollapse: () => void }) {
-  const periods = items[0]?.sport === "nfl" ? 4 : 4;
+  // Soccer scoreboards carry no half-by-half scores.
+  const periods = items[0] && isSoccer(items[0].sport) ? 0 : SPORTS.nba.periods;
   return (
     <section className="mt-5 overflow-hidden rounded-2xl border border-line">
       <button onClick={onCollapse} className="flex w-full items-center gap-3 bg-panel-2 px-4 py-2.5 text-left">

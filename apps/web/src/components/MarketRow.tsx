@@ -4,7 +4,8 @@ import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
 import type { GameView } from "@/lib/types";
 import { pct, usd } from "@/lib/format";
-import { Flash, LiveBadge, Score, TeamBadge, homeProbBps, progress, statusText } from "./ui";
+import { LEAGUES, isSoccer } from "@vantline/model";
+import { Flash, LiveBadge, Score, TeamBadge, homeProbBps, progress, sideLabel, sideName, statusText } from "./ui";
 
 const cents = (bps: number) => `${Math.max(1, Math.min(99, Math.round(bps / 100)))}¢`;
 
@@ -13,7 +14,7 @@ export function PriceButton({ g, side, compact }: { g: GameView; side: "home" | 
   const p = homeProbBps(g);
   const bps = side === "home" ? p : 10_000 - p;
   const color = side === "home" ? g.homeColor : g.awayColor;
-  const abbr = side === "home" ? g.home : g.away;
+  const abbr = sideLabel(g, side);
   const disabled = !g.market || g.market.resolved;
   return (
     <Link
@@ -23,7 +24,7 @@ export function PriceButton({ g, side, compact }: { g: GameView; side: "home" | 
       style={{ borderColor: `${color}66`, background: `${color}22` }}
     >
       <span className="absolute inset-y-0 left-0 opacity-30 transition-all" style={{ width: `${bps / 100}%`, background: color }} />
-      <span className="relative">{abbr}</span>
+      <span className="relative truncate">{abbr}</span>
       <Flash value={bps} className="relative tabular px-1">{cents(bps)}</Flash>
     </Link>
   );
@@ -64,12 +65,12 @@ export function RowLink({ href, className, children }: { href: string; className
 
 export function MarketRow({ g }: { g: GameView }) {
   const p = homeProbBps(g);
-  const fav = p >= 5000 ? g.homeName : g.awayName;
+  const fav = sideName(g, p >= 5000 ? "home" : "away");
   const favBps = Math.max(p, 10_000 - p);
   return (
     <RowLink href={`/game/${g.gameId}`} className="card card-hover group block p-4">
       <div className="mb-3 flex items-center gap-2 text-[11px] font-semibold uppercase tracking-wide text-dim">
-        <span>{g.sport.toUpperCase()}</span>
+        <span>{LEAGUES[g.sport].label}</span>
         <span>·</span>
         {g.status === "live" ? <LiveBadge label={statusText(g)} /> : <span className={g.status === "final" ? "text-muted" : ""}>{statusText(g)}</span>}
         {g.broadcast && <span className="hidden sm:inline">· {g.broadcast}</span>}
@@ -77,11 +78,11 @@ export function MarketRow({ g }: { g: GameView }) {
           {g.market ? (
             <span className="rounded bg-brand/15 px-1.5 py-0.5 font-semibold text-[#c4b0ff]">{g.market.resolved ? "Settled" : "Market open"}</span>
           ) : (
-            <span className="text-dim">{g.status === "scheduled" ? "Opens 90m before tip" : "No market"}</span>
+            <span className="text-dim">{g.status === "scheduled" ? `Opens ${isSoccer(g.sport) || g.sport === "nfl" ? "a day before" : "90m before tip"}` : "No market"}</span>
           )}
         </span>
       </div>
-      <div className="grid items-center gap-4 sm:grid-cols-[1fr_220px]">
+      <div className="grid items-center gap-4 sm:grid-cols-[1fr_270px]">
         <div className="space-y-2">
           <TeamLine g={g} side="away" />
           <TeamLine g={g} side="home" />
@@ -91,7 +92,7 @@ export function MarketRow({ g }: { g: GameView }) {
             </div>
           )}
         </div>
-        <div className="grid grid-cols-2 gap-2">
+        <div className={`grid gap-2 ${isSoccer(g.sport) ? "grid-cols-[1.55fr_1fr]" : "grid-cols-2"}`}>
           <PriceButton g={g} side="away" />
           <PriceButton g={g} side="home" />
         </div>
@@ -115,7 +116,7 @@ export function LiveTile({ g }: { g: GameView }) {
   return (
     <Link href={`/game/${g.gameId}`} className="card card-hover block w-[290px] shrink-0 overflow-hidden sm:w-[320px]">
       <div className="flex items-center justify-between px-4 pt-3 text-[11px] font-semibold text-dim">
-        <span>{g.sport.toUpperCase()}</span>
+        <span>{LEAGUES[g.sport].label}</span>
         {g.status === "live" ? <LiveBadge label={statusText(g)} /> : <span>{statusText(g)}</span>}
       </div>
       <div className="space-y-1.5 px-4 py-3">
@@ -133,7 +134,7 @@ export function LiveTile({ g }: { g: GameView }) {
         <div className="relative h-1 rounded-full bg-panel-3">
           <div className="absolute inset-y-0 left-0 rounded-full bg-brand-grad" style={{ width: `${progress(g) * 100}%` }} />
         </div>
-        <p className="mt-2 h-4 truncate text-[12px] text-muted">{g.lastPlay ?? (g.status === "scheduled" ? (g.venue ?? "Tip-off soon") : g.detail)}</p>
+        <p className="mt-2 h-4 truncate text-[12px] text-muted">{g.lastPlay ?? (g.status === "scheduled" ? (g.venue ?? "Starting soon") : g.detail)}</p>
       </div>
     </Link>
   );

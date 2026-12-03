@@ -6,19 +6,20 @@
  *   pnpm keeper -- --cluster mainnet  # requires MAINNET_KEEPER=1 and a funded keeper key
  *
  * Env: KEEPER_KEYPAIR (default keys/keeper-<cluster>.json), DEVNET_RPC / MAINNET_RPC,
- *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba)
+ *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba), where "soccer" means every soccer league
  *      Mainnet only: MAINNET_GAMES (required), MAX_MARKETS (1), MIN_SOL (0.005)
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { getClusterConfig, type Cluster } from "@vantline/config";
-import type { Sport } from "@vantline/model";
+import { ALL_SPORTS, SOCCER_SPORTS, isSoccer, isSport } from "@vantline/model";
 import { Chain, loadKeypair } from "./chain";
 import { ConsensusBook } from "./consensus";
 import { Engine } from "./engine";
 import { fetchCbs } from "./feeds/cbs";
 import { fetchEspn } from "./feeds/espn";
+import { SoccerPoller } from "./soccer-poll";
 
 const ROOT = join(__dirname, "..", "..");
 const args = process.argv.slice(2);
@@ -30,7 +31,10 @@ const opt = (n: string, d?: string) => {
 
 const cluster = (opt("cluster", process.env.CLUSTER ?? "devnet") as Cluster);
 const dryRun = flag("dry");
-const sports = (process.env.SPORTS ?? "nba").split(",") as Sport[];
+const wanted = (process.env.SPORTS ?? "nba").split(",").flatMap((s) => (s === "soccer" ? SOCCER_SPORTS : s === "all" ? ALL_SPORTS : [s]));
+for (const s of wanted) if (!isSport(s)) throw new Error(`unknown sport "${s}" in SPORTS`);
+const sports = wanted.filter(isSport).filter((s) => !isSoccer(s));
+const soccer = wanted.filter(isSport).filter(isSoccer);
 const cfg = getClusterConfig(cluster);
 
 // Mainnet spend guards: each market locks ~0.028 SOL of rent for good, so only open the games
@@ -83,6 +87,8 @@ function takeLock(): boolean {
   return true;
 }
 
+const perSoccer = <T,>(v: T) => Object.fromEntries(SOCCER_SPORTS.map((s) => [s, v]));
+
 async function fundDevnet(chain: Chain) {
   const bal = await chain.outcomeBalances(chain.pm.marketPda(0)).catch(() => ({ usdc: 0 }));
   const sol = await chain.connection.getBalance(chain.keeper.publicKey);
@@ -129,10 +135,13 @@ async function main() {
     // NFL games are days apart; on devnet open them a day early so there is always a football
     // market to trade. Mainnet keeps the 90-minute default (longer markets cost nothing extra,
     // but a pm-AMM's liquidity thins with the square root of time left).
-    leadSecsBySport: cluster === "devnet" ? { nfl: 26 * 3600 } : undefined,
+    leadSecsBySport: cluster === "devnet" ? { nfl: 26 * 3600, ...perSoccer(24 * 3600) } : undefined,
     marketSecsAfterStart: Math.round(3.25 * 3600),
     // NFL games often run past 3h15; the pool must stay open (and shielded) to the end.
-    marketSecsBySport: { nfl: 4 * 3600 },
+    // A soccer match is over about two hours after kickoff; the rest is slack for delays.
+    marketSecsBySport: { nfl: 4 * 3600, ...perSoccer(2.5 * 3600) },
+    // A weekend has dozens of matches open at once, so each gets a smaller pool.
+    sizeBySport: cluster === "devnet" ? perSoccer({ liquidityUsdc: 40, inventoryUsdc: 10 }) : undefined,
     challengeSecs: 30 * 60,
     dryRun,
     log,
@@ -148,6 +157,11 @@ async function main() {
     lastCbs = Date.now();
     cbsBusy = false;
   };
+  const ingest = book.ingest.bind(book);
+  const soccerPollers = [
+    new SoccerPoller("espn", fetchEspn, ingest, log, soccer),
+    new SoccerPoller("cbs", fetchCbs, ingest, log, soccer, (key) => book.meta(key)?.startTs),
+  ];
   // Both scoreboards move on to the next day, so unsettled older games are fetched by date.
   let lastCatchUp = 0;
   const catchUp = async () => {
@@ -166,6 +180,7 @@ async function main() {
     const started = Date.now();
     if (!dryRun) writeFileSync(LOCK, String(process.pid));
     void pollCbs();
+    for (const p of soccerPollers) void p.poll();
     await Promise.all(sports.map((s) => fetchEspn(s).then((g) => book.ingest(g)).catch((e) => log(`espn ${s} failed: ${firstLine(e)}`))));
     void catchUp();
     // Not awaited: a slow transaction for one game must not delay the next look at the others.

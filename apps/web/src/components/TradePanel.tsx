@@ -10,7 +10,8 @@ import { useCluster } from "@/lib/cluster";
 import { marketState, minOutput, quoteSwap } from "@/lib/pm-amm-helpers";
 import type { GameView } from "@/lib/types";
 import { pct, usd } from "@/lib/format";
-import { TeamBadge } from "./ui";
+import { isSoccer } from "@vantline/model";
+import { TeamBadge, opensText, sideLabel, sideName } from "./ui";
 
 type Side = "home" | "away";
 type Tab = "buy" | "sell";
@@ -69,7 +70,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
             ? "This game didn't have a market."
             : cfg.realMoney
               ? "There is no mainnet market for this game yet. The odds shown are the model's fair value. Switch to devnet to trade with test USDC."
-              : `This market opens ${g.sport === "nfl" ? "about a day before kickoff" : "90 minutes before tip-off"}, seeded at the pregame line. The odds shown now are the model's fair value.`}
+              : `This market opens ${opensText(g)}, seeded at the pregame line. The odds shown now are the model's fair value.`}
         </p>
       </div>
     );
@@ -105,14 +106,15 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
     }
   }
 
+  const label = sideLabel(g, side);
   const buy = () =>
-    run(`Bought ${side === "home" ? g.home : g.away} for ${usd(amount)}`, async () => {
+    run(`Bought ${label} for ${usd(amount)}`, async () => {
       const fresh = await t.readClient.fetchMarket(market);
       const q = quoteSwap(fresh!, dir, Math.round(amount * 1e6));
       return t.client!.send.swap(market, dir, Math.round(amount * 1e6), minOutput(q, 150));
     });
   const sell = () =>
-    run(`Cashed out ${side === "home" ? g.home : g.away}`, async () => {
+    run(`Cashed out ${label}`, async () => {
       const fresh = await t.readClient.fetchMarket(market);
       return t.client!.send.swap(market, sellDir, held, minOutput(quoteSwap(fresh!, sellDir, held), 200));
     });
@@ -134,13 +136,13 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
         <TeamBadge abbr={side === "home" ? g.home : g.away} logo={side === "home" ? g.homeLogo : g.awayLogo} color={teamColor} size={32} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[14px] font-bold">{g.awayName} @ {g.homeName}</div>
-          <div className="text-[12px] text-muted">Moneyline · winner incl. overtime</div>
+          <div className="text-[12px] text-muted">{isSoccer(g.sport) ? `Will ${g.homeName} win? · 90 minutes` : "Moneyline · winner incl. overtime"}</div>
         </div>
       </div>
 
       {state?.resolved ? (
         <div className="p-5">
-          <p className="text-[14px]">Settled: <span className="font-bold">{state.winner === "yes" ? g.homeName : g.awayName}</span> won.</p>
+          <p className="text-[14px]">Settled: <span className="font-bold">{sideName(g, state.winner === "yes" ? "home" : "away")}</span>{isSoccer(g.sport) && state.winner !== "yes" ? "." : " won."}</p>
           {winnerTokens > 0 ? (
             <button disabled={!!busy} onClick={claim} className="mt-4 h-12 w-full rounded-xl bg-up font-bold text-black disabled:opacity-60">{busy ?? `Claim ${usd(winnerTokens / 1e6)}`}</button>
           ) : (
@@ -170,7 +172,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
                   className="rounded-xl border-2 px-3 py-2.5 text-left transition"
                   style={{ borderColor: active ? c : "var(--line)", background: active ? `${c}2a` : "var(--panel-2)" }}
                 >
-                  <div className="text-[12px] font-semibold text-muted">{s === "home" ? g.home : g.away}</div>
+                  <div className="text-[12px] font-semibold text-muted">{sideLabel(g, s)}</div>
                   <div className="tabular text-[19px] font-extrabold">{Math.round(bps / 100)}¢</div>
                 </button>
               );
@@ -229,18 +231,18 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
                 className="mt-4 h-12 w-full rounded-xl font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-50"
                 style={{ background: t.kind === "none" ? "linear-gradient(135deg,#8b5cf6,#c84cf0)" : teamColor }}
               >
-                {busy ?? (t.kind === "none" ? "Connect wallet" : !open ? "Market closed" : t.status === "funding" || t.status === "loading" ? "Funding test wallet…" : t.status === "error" ? "Test wallet not funded" : amount > balance ? "Not enough USDC" : amount <= 0 ? "Enter an amount" : `Buy ${side === "home" ? g.home : g.away} · ${usd(amount)}`)}
+                {busy ?? (t.kind === "none" ? "Connect wallet" : !open ? "Market closed" : t.status === "funding" || t.status === "loading" ? "Funding test wallet…" : t.status === "error" ? "Test wallet not funded" : amount > balance ? "Not enough USDC" : amount <= 0 ? "Enter an amount" : `Buy ${label} · ${usd(amount)}`)}
               </button>
             </>
           ) : (
             <div className="mt-4">
               <div className="space-y-1.5 rounded-xl bg-panel-2 p-3.5 text-[13px]">
-                <Row k={`${side === "home" ? g.home : g.away} shares held`} v={(held / 1e6).toFixed(2)} />
+                <Row k={`${label} shares held`} v={(held / 1e6).toFixed(2)} />
                 <Row k="Cash out value now" v={sellQuote ? usd(sellQuote.out / 1e6) : "—"} strong color="var(--up)" />
-                <Row k="Pays if they win" v={usd(held / 1e6)} />
+                <Row k={isSoccer(g.sport) && side === "away" ? "Pays if so" : "Pays if they win"} v={usd(held / 1e6)} />
               </div>
               <button disabled={!!busy || !open || held === 0} onClick={sell} className="mt-4 h-12 w-full rounded-xl bg-brand-grad font-bold text-white disabled:opacity-50">
-                {busy ?? (held === 0 ? `No ${side === "home" ? g.home : g.away} shares` : `Cash out · ${usd((sellQuote?.out ?? 0) / 1e6)}`)}
+                {busy ?? (held === 0 ? `No ${label} shares` : `Cash out · ${usd((sellQuote?.out ?? 0) / 1e6)}`)}
               </button>
             </div>
           )}
@@ -254,7 +256,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
               <span className="tabular font-semibold">
                 {pos.yes > 0 && <span style={{ color: g.homeColor }}>{(pos.yes / 1e6).toFixed(2)} {g.home}</span>}
                 {pos.yes > 0 && pos.no > 0 && <span className="text-dim"> · </span>}
-                {pos.no > 0 && <span style={{ color: g.awayColor }}>{(pos.no / 1e6).toFixed(2)} {g.away}</span>}
+                {pos.no > 0 && <span style={{ color: g.awayColor }}>{(pos.no / 1e6).toFixed(2)} {sideLabel(g, "away")}</span>}
               </span>
             </div>
           )}

@@ -156,3 +156,51 @@ describe("live retries and saved state", () => {
     expect(existsSync(file())).toBe(true);
   });
 });
+
+describe("soccer", () => {
+  const key = "epl:20261205:LIV@CHE";
+  const over = { key, sport: "epl" as const, home: "CHE", away: "LIV", homeSpread: 0.5, total: 3.5 };
+  const put = (p: Partial<GameRecord>) => writeFileSync(file(), JSON.stringify({ [key]: record({ ...over, lastHome: 0, lastAway: 0, lastPeriod: 1, ...p }) }));
+  const read = (): GameRecord => JSON.parse(readFileSync(file(), "utf8"))[key];
+  const see = (source: "espn" | "cbs", p: Partial<FeedGame>) => feed(source, { ...over, homeScore: 0, awayScore: 0, ...p });
+  beforeEach(() => { chain.ixPostUpdate = async () => ({}); chain.pm.fetchMarket = async () => null; });
+
+  it("settles a draw to NO", async () => {
+    let side = "";
+    chain.pm.fetchMarket = async () => ({ resolved: false });
+    chain.pm.send.resolveMarket = async (_: any, s: string) => ((side = s), "sig");
+    put({ status: "live", marketEndTs: T0 - 10 });
+    const book = new ConsensusBook();
+    const f = { status: "final" as const, homeScore: 1, awayScore: 1 };
+    book.ingest([see("espn", f), see("cbs", f)]);
+    const e = engine(book);
+    await e.tick(T0);
+    expect(read()).toMatchObject({ status: "final", winner: "draw", lastFairBps: 0 });
+    await e.tick(T0 + 1900);
+    expect(side).toBe("no");
+  });
+  it("reprices as the clock runs down without a goal", async () => {
+    put({ lastPeriod: 2, lastFairBps: 2500, marketEndTs: T0 + 3000 });
+    const book = new ConsensusBook();
+    book.ingest([see("espn", { period: 2, clockSecs: 2650 })]);
+    const e = engine(book);
+    await e.tick(T0);
+    expect(calls).toEqual([]);
+    book.ingest([see("espn", { period: 2, clockSecs: 900 })]);
+    await e.tick(T0);
+    expect(calls).toEqual(["send"]);
+    expect(read().lastFairBps).toBeLessThan(2200);
+  });
+  it("opens only when both sources list the match", async () => {
+    writeFileSync(file(), "{}");
+    const book = new ConsensusBook();
+    const pre = { status: "scheduled" as const, period: 0, startTs: T0 + 600 };
+    book.ingest([see("espn", pre)]);
+    const e = engine(book);
+    await e.tick(T0);
+    expect(calls).toEqual([]);
+    book.ingest([see("cbs", { ...pre, startTs: undefined })]);
+    await e.tick(T0);
+    expect(calls).toContain("create");
+  });
+});

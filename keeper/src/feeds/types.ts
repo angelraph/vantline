@@ -1,4 +1,4 @@
-import type { Sport } from "@vantline/model";
+import { isSoccer, type Sport } from "@vantline/model";
 
 export type GameStatus = "scheduled" | "live" | "final" | "cancelled";
 
@@ -22,6 +22,8 @@ export interface FeedGame {
   startTs?: number;
   /** Pregame home line (sportsbook convention, -3.5 = home favoured). */
   homeSpread?: number;
+  /** Soccer: expected goals in the match (over/under line). */
+  total?: number;
   /** Local receive time (ms). */
   seenAt: number;
 }
@@ -43,11 +45,32 @@ const ALIASES: Record<string, string> = {
   JAC: "JAX", // CBS writes JAC for Jacksonville, ESPN writes JAX
 };
 
-export function canonTeam(abbr: string): string {
+/**
+ * CBS soccer codes that differ from ESPN's. Codes are only unique within a league (MUN is Bayern
+ * at ESPN and Manchester United at CBS). A code missing here just keeps that match's market from
+ * opening, because soccer markets need both sources before kickoff.
+ */
+const CBS_SOCCER: Partial<Record<Sport, Record<string, string>>> = {
+  epl: { MCI: "MNC", MUN: "MAN" },
+  laliga: { MAG: "MCF" },
+  seriea: { ROM: "ROMA", COM: "COMO" },
+  bundesliga: { PAD: "SCP", FCB: "MUN", LEV: "B04", HAM: "HSV", BVB: "DOR" },
+  ligue1: {
+    TFC: "TOU", AJA: "AUX", LIL: "LILL", FCL: "LOR", LEM: "MNS", PRS: "PAR", SCO: "ANG", ASM: "MON",
+    OL: "LYON", TRO: "TRY", NIC: "NICE", OM: "OLM",
+  },
+  ucl: {
+    VKG: "VFK", CLU: "BRU", GS: "GAL", MCI: "MNC", ROM: "ROMA", SLA: "SLP", FCB: "MUN", MUN: "MAN",
+    COM: "COMO", SLO: "SLB", BOD: "BODO", FB: "FEN", BVB: "DOR", LIL: "LILL", POR: "FCP", LEV: "B04",
+  },
+};
+
+export function canonTeam(abbr: string, sport: Sport = "nba", source?: SourceId): string {
   const a = abbr.trim().toUpperCase();
+  if (isSoccer(sport)) return (source === "cbs" && CBS_SOCCER[sport]?.[a]) || a;
   return ALIASES[a] ?? a;
 }
 
-export function gameKey(sport: Sport, yyyymmdd: string, away: string, home: string): string {
-  return `${sport}:${yyyymmdd}:${canonTeam(away)}@${canonTeam(home)}`;
+export function gameKey(sport: Sport, yyyymmdd: string, away: string, home: string, source?: SourceId): string {
+  return `${sport}:${yyyymmdd}:${canonTeam(away, sport, source)}@${canonTeam(home, sport, source)}`;
 }

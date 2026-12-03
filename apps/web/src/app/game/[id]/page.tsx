@@ -8,7 +8,8 @@ import type { GameView, HistoryItem } from "@/lib/types";
 import { ProbChart } from "@/components/ProbChart";
 import { ProofFeed } from "@/components/ProofFeed";
 import { TradePanel } from "@/components/TradePanel";
-import { LiveBadge, Score, TeamBadge, homeProbBps, progress, statusText } from "@/components/ui";
+import { LEAGUES, isSoccer } from "@vantline/model";
+import { LiveBadge, Score, TeamBadge, homeProbBps, opensText, progress, sideLabel, sideName, statusText } from "@/components/ui";
 import { pct, short, usd, sourcesLabel } from "@/lib/format";
 
 type Tab = "proof" | "box" | "about";
@@ -32,7 +33,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
     <div className="mx-auto max-w-7xl px-4 pb-10 pt-4 sm:px-6">
       <nav className="flex items-center gap-2 text-[12px] font-semibold text-dim">
         <Link href="/markets" className="hover:text-text">Markets</Link><span>/</span>
-        <Link href={`/scores?league=${g.sport}`} className="uppercase hover:text-text">{g.sport}</Link><span>/</span>
+        <Link href={`/scores?league=${g.sport}`} className="hover:text-text">{LEAGUES[g.sport].label}</Link><span>/</span>
         <span className="truncate text-muted">{g.away} @ {g.home}</span>
       </nav>
 
@@ -60,7 +61,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
                   <Fragment key={s}>
                     <div className="flex items-center gap-2.5 normal-case tracking-normal">
                       <TeamBadge abbr={s === "home" ? g.home : g.away} logo={s === "home" ? g.homeLogo : g.awayLogo} color={c} size={26} />
-                      <span className="text-[14px] font-semibold text-text">{s === "home" ? g.homeName : g.awayName}</span>
+                      <span className="text-[14px] font-semibold text-text">{sideName(g, s)}</span>
                     </div>
                     <span className="tabular hidden text-center text-[14px] normal-case text-muted sm:block">{pct(fair)}</span>
                     <button
@@ -116,7 +117,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
             const c = s === "home" ? g.homeColor : g.awayColor;
             return (
               <button key={s} onClick={() => (setSide(s), setTicket(true))} className="h-11 rounded-xl text-[14px] font-bold text-white" style={{ background: c }}>
-                {s === "home" ? g.home : g.away} {Math.round(bps / 100)}¢
+                {sideLabel(g, s)} {Math.round(bps / 100)}¢
               </button>
             );
           })}
@@ -165,7 +166,7 @@ function ScoreHeader({ g }: { g: GameView }) {
         {/* probability bar */}
         <div className="mx-auto mt-6 max-w-2xl">
           <div className="flex justify-between text-[12px] font-bold">
-            <span style={{ color: g.awayColor === "#000000" ? "var(--text)" : undefined }}>{g.away} {pct(10_000 - p)}</span>
+            <span style={{ color: g.awayColor === "#000000" ? "var(--text)" : undefined }}>{sideLabel(g, "away")} {pct(10_000 - p)}</span>
             <span className="text-dim">{g.market ? "market price" : "model fair value"}</span>
             <span>{pct(p)} {g.home}</span>
           </div>
@@ -200,7 +201,7 @@ function TeamSide({ g, side }: { g: GameView; side: "home" | "away" }) {
 }
 
 function BoxScore({ g }: { g: GameView }) {
-  const n = Math.max(4, g.homeLines.length, g.awayLines.length);
+  const n = isSoccer(g.sport) ? 0 : Math.max(4, g.homeLines.length, g.awayLines.length);
   const head = Array.from({ length: n }, (_, i) => (i < 4 ? `Q${i + 1}` : i === 4 ? "OT" : `${i - 3}OT`));
   return (
     <div className="overflow-x-auto p-5">
@@ -230,7 +231,7 @@ function BoxScore({ g }: { g: GameView }) {
           })}
         </tbody>
       </table>
-      <p className="mt-4 text-[12px] text-dim">Pregame line: {g.homeSpread === 0 ? "pick'em" : `${g.home} ${g.homeSpread > 0 ? "+" : ""}${g.homeSpread}`}. Display data from ESPN; settlement uses the on-chain ScoreFeed record.</p>
+      <p className="mt-4 text-[12px] text-dim">Pregame line: {g.homeSpread === 0 ? (isSoccer(g.sport) ? "level" : "pick'em") : `${g.home} ${g.homeSpread > 0 ? "+" : ""}${g.homeSpread}${isSoccer(g.sport) ? " goals" : ""}`}. Display data from ESPN; settlement uses the on-chain ScoreFeed record.</p>
     </div>
   );
 }
@@ -238,9 +239,15 @@ function BoxScore({ g }: { g: GameView }) {
 function Rules({ g }: { g: GameView }) {
   return (
     <div className="space-y-3 p-5 text-[14px] leading-relaxed text-muted">
-      <p>
-        This market resolves to <b className="text-text">{g.homeName}</b> if they win the game, including overtime, and to <b className="text-text">{g.awayName}</b> otherwise. Each winning share pays $1.00.
-      </p>
+      {isSoccer(g.sport) ? (
+        <p>
+          This market asks whether <b className="text-text">{g.homeName}</b> win in 90 minutes plus stoppage time. If they do, {g.home} shares pay $1.00. If the match is drawn or {g.awayName} win, <b className="text-text">{sideLabel(g, "away")}</b> shares pay $1.00. Extra time and penalties don&apos;t count.
+        </p>
+      ) : (
+        <p>
+          This market resolves to <b className="text-text">{g.homeName}</b> if they win the game, including overtime, and to <b className="text-text">{g.awayName}</b> otherwise{g.sport === "nfl" ? " (a tie counts as otherwise)" : ""}. Each winning share pays $1.00.
+        </p>
+      )}
       <p>
         The final score must be reported identically by two independent sources (ESPN and CBS Sports) before it is written to the Vantline ScoreFeed program. A 30-minute challenge window follows, during which an official correction can be posted. The market is settled after that window closes.
       </p>
@@ -266,7 +273,7 @@ function ResolutionCards({ g, history }: { g: GameView; history: HistoryItem[] }
       <div className="card p-4">
         <div className="text-[11px] font-bold uppercase tracking-wider text-dim">Market</div>
         <div className="mt-2 text-[14px] font-semibold">{g.market ? (g.market.resolved ? "Settled" : "Open on pm-AMM") : "Not open"}</div>
-        <p className="mt-1 text-[12px] text-muted">{g.market ? `Liquidity ${usd(g.market.poolUsdc, 0)}` : (cfg.realMoney ? "No mainnet market yet." : g.sport === "nfl" ? "Opens about a day before kickoff." : "Opens 90 minutes before tip-off.")}</p>
+        <p className="mt-1 text-[12px] text-muted">{g.market ? `Liquidity ${usd(g.market.poolUsdc, 0)}` : (cfg.realMoney ? "No mainnet market yet." : `Opens ${opensText(g)}.`)}</p>
         {g.market && <a href={cfg.explorerAccount(g.market.address)} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[12px] font-semibold text-[#c4b0ff] hover:underline">Market {short(g.market.address)} ↗</a>}
       </div>
       <div className="card p-4">

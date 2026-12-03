@@ -28,8 +28,19 @@ export interface ClusterConfig {
   explorerAccount: (addr: string) => string;
 }
 
+/**
+ * Next.js only puts a NEXT_PUBLIC_ value into browser code where the source names it in full, so
+ * those can't be looked up by a computed key. The plain names are read on the server and by the
+ * keeper: keep RPC addresses that contain an API key there.
+ */
 const env = (k: string): string | undefined =>
-  typeof process !== "undefined" && process.env ? process.env[k] : undefined;
+  typeof process !== "undefined" && process.env ? process.env[k] || undefined : undefined;
+const PUBLIC = {
+  devnetRpc: process.env.NEXT_PUBLIC_DEVNET_RPC || undefined,
+  mainnetRpc: process.env.NEXT_PUBLIC_MAINNET_RPC || undefined,
+  mainnetScoreFeed: process.env.NEXT_PUBLIC_MAINNET_SCOREFEED || undefined,
+  mainnetKeeper: process.env.NEXT_PUBLIC_MAINNET_KEEPER || undefined,
+};
 
 export const PM_AMM_PROGRAM = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const SCOREFEED_DEVNET = "5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3";
@@ -41,19 +52,19 @@ const solscan = (cluster: Cluster) => ({
 
 export function getClusterConfig(cluster: Cluster): ClusterConfig {
   if (cluster === "mainnet") {
-    const feed = env("NEXT_PUBLIC_MAINNET_SCOREFEED") ?? env("MAINNET_SCOREFEED");
+    const feed = PUBLIC.mainnetScoreFeed ?? env("MAINNET_SCOREFEED");
     const s = solscan("mainnet");
     return {
       cluster,
       label: "Mainnet",
-      rpc: env("NEXT_PUBLIC_MAINNET_RPC") ?? env("MAINNET_RPC") ?? "https://api.mainnet-beta.solana.com",
+      rpc: env("MAINNET_RPC") ?? PUBLIC.mainnetRpc ?? "https://api.mainnet-beta.solana.com",
       pmAmmProgram: PM_AMM_PROGRAM,
       usdcMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
       scoreFeedProgram: feed ?? SCOREFEED_DEVNET,
       scoreFeedCluster: feed ? "mainnet" : "devnet",
       realMoney: true,
       faucet: false,
-      keeperLive: (env("NEXT_PUBLIC_MAINNET_KEEPER") ?? env("MAINNET_KEEPER")) === "1",
+      keeperLive: (PUBLIC.mainnetKeeper ?? env("MAINNET_KEEPER")) === "1",
       explorerTx: s.tx,
       explorerAccount: s.acct,
     };
@@ -62,7 +73,7 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
   return {
     cluster,
     label: "Devnet",
-    rpc: env("NEXT_PUBLIC_DEVNET_RPC") ?? env("DEVNET_RPC") ?? "https://api.devnet.solana.com",
+    rpc: env("DEVNET_RPC") ?? PUBLIC.devnetRpc ?? "https://api.devnet.solana.com",
     pmAmmProgram: PM_AMM_PROGRAM,
     usdcMint: "3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ",
     scoreFeedProgram: SCOREFEED_DEVNET,

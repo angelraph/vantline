@@ -1,7 +1,8 @@
 "use client";
 import { use } from "react";
 import { useGame } from "@/lib/useGames";
-import { LiveBadge, Score, TeamBadge, homeProbBps, statusText } from "@/components/ui";
+import { LEAGUES } from "@vantline/model";
+import { LiveBadge, Score, TeamBadge, homeProbBps, sideLabel, statusText } from "@/components/ui";
 
 export default function Embed({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -16,7 +17,7 @@ export default function Embed({ params }: { params: Promise<{ id: string }> }) {
       <div className="flex items-center justify-between px-4 pt-3 text-[11px] font-semibold text-dim">
         <span className="flex items-center gap-1.5">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/brand/vantline-mark.png" alt="" className="h-4 w-auto" /> Vantline · {g.sport.toUpperCase()}
+          <img src="/brand/vantline-mark.png" alt="" className="h-4 w-auto" /> Vantline · {LEAGUES[g.sport].label}
         </span>
         {g.status === "live" ? <LiveBadge label={statusText(g)} /> : <span>{statusText(g)}</span>}
       </div>
@@ -35,7 +36,7 @@ export default function Embed({ params }: { params: Promise<{ id: string }> }) {
           const c = s === "home" ? g.homeColor : g.awayColor;
           return (
             <div key={s} className="flex h-10 items-center justify-between rounded-lg border px-3 text-[13px] font-bold" style={{ borderColor: `${c}66`, background: `${c}22` }}>
-              <span>{s === "home" ? g.home : g.away}</span>
+              <span>{sideLabel(g, s)}</span>
               <span className="tabular">{Math.round(bps / 100)}¢</span>
             </div>
           );

@@ -1,5 +1,4 @@
-import type { Sport } from "@vantline/model";
-import { parseClock } from "@vantline/model";
+import { LEAGUES, isSoccer, parseClock, type Sport } from "@vantline/model";
 import { FEED_TIMEOUT_MS, gameKey, type FeedGame, type GameStatus } from "./types";
 
 /**
@@ -9,12 +8,12 @@ import { FEED_TIMEOUT_MS, gameKey, type FeedGame, type GameStatus } from "./type
  * The NFL page is built differently (see parseCbsCards).
  */
 
-const UA =
-  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36";
+// CBS often refuses requests that claim to be a browser; a plain client name is accepted.
+const UA = "scoreboard-client/1.0";
 
-/** The NFL page always shows the whole current week; the NBA page takes a date. */
+/** The NFL page always shows the whole current week; the others take a date. */
 export function cbsUrl(sport: Sport, yyyymmdd?: string): string {
-  return `https://www.cbssports.com/${sport}/scoreboard/${yyyymmdd && sport === "nba" ? `${yyyymmdd}/` : ""}`;
+  return `https://www.cbssports.com/${LEAGUES[sport].cbs}/scoreboard/${yyyymmdd && sport !== "nfl" ? `${yyyymmdd}/` : ""}`;
 }
 
 const ORDINAL: Record<string, number> = { "1st": 1, "2nd": 2, "3rd": 3, "4th": 4 };
@@ -35,6 +34,20 @@ export function parseCbsStatus(text: string, cardClass: string): { status: GameS
   m = /^(\d*)OT\s*([\d:.]*)/i.exec(t);
   if (m) return { status: "live", period: 4 + (m[1] ? Number(m[1]) : 1), clockSecs: parseClock(m[2] || "0") };
   return { status: "live", period: 0, clockSecs: 0 };
+}
+
+/**
+ * Soccer cards only confirm scores and the final whistle. Their running clock is never used for
+ * pricing (period 0), so a goal that VAR takes back can't linger because this slower page shows it.
+ */
+export function parseCbsSoccerStatus(text: string, cardClass: string): GameStatus {
+  const t = text.replace(/\s+/g, " ").trim();
+  if (/postp|cancel|suspend|aband/i.test(t)) return "cancelled";
+  if (/^(ft|full|final)\b/i.test(t)) return "final";
+  // "AET" and shoot-out results include goals after the 90 minutes these markets settle on.
+  if (/\b(aet|pens?)\b/i.test(t)) return "live";
+  if (/\bpostgame\b/.test(cardClass)) return "final";
+  return /pregame/.test(cardClass) ? "scheduled" : "live";
 }
 
 /**
@@ -70,23 +83,29 @@ function parseCbsCards(sport: Sport, html: string, seenAt: number): FeedGame[] {
 export function parseCbs(sport: Sport, html: string, seenAt = Date.now()): FeedGame[] {
   if (html.includes('data-component="MiniGameCard"')) return parseCbsCards(sport, html, seenAt);
   const out: FeedGame[] = [];
-  const cardRe = /data-abbrev="([A-Z]+)_(\d{8})_([A-Z]+)@([A-Z]+)"\s+class="single-score-card ([^"]*)"/g;
+  const soccer = isSoccer(sport);
+  const cardRe = /data-abbrev="([A-Z0-9]+)_(\d{8})_([A-Z0-9]+)@([A-Z0-9]+)"\s+class="single-score-card ([^"]*)"/g;
   const starts: { idx: number; ymd: string; away: string; home: string; cls: string }[] = [];
   let m: RegExpExecArray | null;
   while ((m = cardRe.exec(html))) starts.push({ idx: m.index, ymd: m[2], away: m[3], home: m[4], cls: m[5] });
   for (let i = 0; i < starts.length; i++) {
     const s = starts[i];
     const chunk = html.slice(s.idx, starts[i + 1]?.idx ?? s.idx + 20000);
-    const statusText = /class="game-status emphasis">([^<]*)</.exec(chunk)?.[1] ?? /class="game-status (?:final|postgame)[^"]*">([^<]*)</.exec(chunk)?.[1] ?? "";
-    const st = parseCbsStatus(statusText, s.cls);
+    const statusText = soccer ? (/class="game-status[^"]*">(?:\s*<[^>]*>)*([^<]*)</.exec(chunk)?.[1] ?? "") : /class="game-status emphasis">([^<]*)</.exec(chunk)?.[1] ?? /class="game-status (?:final|postgame)[^"]*">([^<]*)</.exec(chunk)?.[1] ?? "";
+    const st = soccer ? { status: parseCbsSoccerStatus(statusText, s.cls), period: 0, clockSecs: 0 } : parseCbsStatus(statusText, s.cls);
     const totals = [...chunk.matchAll(/<td class="total">\s*(\d+)\s*<\/td>/g)].map((x) => Number(x[1]));
-    const [awayScore, homeScore] = totals.length >= 2 ? totals : [0, 0];
+    if (soccer && totals.length < 2 && (st.status === "live" || st.status === "final")) continue;
+    // US sports list the away team first; soccer lists the home team first.
+    const [first, second] = totals.length >= 2 ? totals : [0, 0];
+    const [awayScore, homeScore] = soccer ? [second, first] : [first, second];
+    const key = gameKey(sport, s.ymd, s.away, s.home, "cbs");
+    const [away, home] = key.split(":")[2].split("@");
     out.push({
       source: "cbs",
       sport,
-      key: gameKey(sport, s.ymd, s.away, s.home),
-      home: gameKey(sport, s.ymd, s.away, s.home).split("@")[1],
-      away: gameKey(sport, s.ymd, s.away, s.home).split(":")[2].split("@")[0],
+      key,
+      home,
+      away,
       homeScore,
       awayScore,
       status: st.status,
@@ -101,12 +120,16 @@ export function parseCbs(sport: Sport, html: string, seenAt = Date.now()): FeedG
 export async function fetchCbs(sport: Sport, yyyymmdd?: string): Promise<FeedGame[]> {
   const get = () =>
     fetch(cbsUrl(sport, yyyymmdd), {
-      headers: { "user-agent": UA, accept: "*/*" },
+      headers: { "user-agent": UA, accept: "text/html" },
       signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
     });
   let r = await get();
   // CBS answers 406 now and then; the next request usually succeeds.
-  if (r.status === 406) r = await get();
+  for (let i = 0; r.status === 406 && i < 2; i++) {
+    await r.body?.cancel();
+    await new Promise((ok) => setTimeout(ok, 700));
+    r = await get();
+  }
   if (!r.ok) throw new Error(`cbs ${r.status}`);
   return parseCbs(sport, await r.text());
 }

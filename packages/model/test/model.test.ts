@@ -1,17 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as sdk from "@pm-amm/sdk/math";
-import {
-  capitalPhi,
-  homeWinProb,
-  parseClock,
-  phiInv,
-  planRebalance,
-  pregameHomeProb,
-  priceFromReserves,
-  reservesAtPrice,
-  secondsRemaining,
-  toSeedBps,
-} from "../src/index";
+import { capitalPhi, homeWinProb, parseClock, phiInv, planRebalance, pregameHomeProb, priceFromReserves, reservesAtPrice, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, toSeedBps } from "../src/index";
 
 describe("normal distribution", () => {
   it("matches the pm-AMM SDK cdf / inverse", () => {
@@ -120,5 +109,34 @@ describe("exact quantiles", () => {
   it("phiInv hits known values", () => {
     expect(phiInv(0.01)).toBeCloseTo(-2.3263478740408408, 7);
     expect(phiInv(0.975)).toBeCloseTo(1.959963984540054, 7);
+  });
+});
+
+describe("soccer", () => {
+  const at = (period: number, clockSecs: number, homeScore: number, awayScore: number) =>
+    homeWinProb({ sport: "epl", homeScore, awayScore, homeSpread: -0.5, total: 2.7, secsLeft: secondsRemaining("epl", period, clockSecs) });
+
+  it("recovers the price the odds came from", () => {
+    const odds = { home: "+235", draw: 285, away: "+105" };
+    const [h, d, a] = [100 / 335, 100 / 385, 100 / 205];
+    const spread = spreadFromMoneyline(odds, 3.5)!;
+    expect(pregameHomeProb("epl", spread, 3.5)).toBeCloseTo(h / (h + d + a), 2);
+    expect(spread).toBeGreaterThan(0);
+  });
+  it("counts a draw as a loss for the home side", () => {
+    expect(homeWinProb({ sport: "epl", homeScore: 1, awayScore: 1, secsLeft: 0, homeSpread: 0, final: true })).toBe(0);
+    expect(homeWinProb({ sport: "nfl", homeScore: 20, awayScore: 20, secsLeft: 0, homeSpread: 0, final: true })).toBe(0);
+    expect(at(2, 0, 1, 1)).toBeLessThan(0.07);
+  });
+  it("lets a level match drift towards a draw, and a lead towards certainty", () => {
+    expect(at(1, 2700, 0, 0)).toBeGreaterThan(at(2, 2700, 0, 0));
+    expect(at(2, 2700, 0, 0)).toBeGreaterThan(at(2, 600, 0, 0));
+    expect(at(2, 600, 1, 0)).toBeGreaterThan(at(1, 2700, 1, 0));
+    expect(at(2, 0, 1, 0)).toBeLessThan(1);
+  });
+  it("turns the count-up clock into time left", () => {
+    expect(soccerHalfLeft(1, 600)).toBe(2100);
+    expect(soccerHalfLeft(2, 5400)).toBe(0);
+    expect(secondsRemaining("epl", 1, 2700)).toBe(5580);
   });
 });

@@ -498,7 +498,7 @@
     {
       "code": 6007,
       "name": "TiedFinal",
-      "msg": "A final score cannot be tied"
+      "msg": "A basketball final cannot be tied"
     },
     {
       "code": 6008,
@@ -589,7 +589,8 @@
           {
             "name": "sport",
             "docs": [
-              "0 = NBA, 1 = NFL"
+              "0 = NBA, 1 = NFL, 2 = Premier League, 3 = La Liga, 4 = Serie A, 5 = Bundesliga,",
+              "6 = Ligue 1, 7 = Champions League"
             ],
             "type": "u8"
           },

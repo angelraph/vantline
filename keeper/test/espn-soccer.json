@@ -1,0 +1,175 @@
+{
+ "events": [
+  {
+   "id": "401879222",
+   "date": "2026-12-02T19:30Z",
+   "status": {
+    "clock": 5400.0,
+    "displayClock": "90'+8'",
+    "period": 2,
+    "type": {
+     "id": "28",
+     "name": "STATUS_FULL_TIME",
+     "state": "post",
+     "completed": true,
+     "description": "Full Time",
+     "detail": "FT",
+     "shortDetail": "FT"
+    }
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "homeAway": "home",
+       "score": "2",
+       "team": {
+        "abbreviation": "CHE"
+       }
+      },
+      {
+       "homeAway": "away",
+       "score": "1",
+       "team": {
+        "abbreviation": "CRY"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401879220",
+   "date": "2026-12-02T19:30Z",
+   "status": {
+    "clock": 5400.0,
+    "displayClock": "90'+6'",
+    "period": 2,
+    "type": {
+     "id": "28",
+     "name": "STATUS_FULL_TIME",
+     "state": "post",
+     "completed": true,
+     "description": "Full Time",
+     "detail": "FT",
+     "shortDetail": "FT"
+    }
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "homeAway": "home",
+       "score": "1",
+       "team": {
+        "abbreviation": "HUL"
+       }
+      },
+      {
+       "homeAway": "away",
+       "score": "1",
+       "team": {
+        "abbreviation": "NFO"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401879218",
+   "date": "2026-12-02T19:30Z",
+   "status": {
+    "clock": 5400.0,
+    "displayClock": "90'+4'",
+    "period": 2,
+    "type": {
+     "id": "28",
+     "name": "STATUS_FULL_TIME",
+     "state": "post",
+     "completed": true,
+     "description": "Full Time",
+     "detail": "FT",
+     "shortDetail": "FT"
+    }
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "homeAway": "home",
+       "score": "2",
+       "team": {
+        "abbreviation": "MNC"
+       }
+      },
+      {
+       "homeAway": "away",
+       "score": "0",
+       "team": {
+        "abbreviation": "LEE"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "401879210",
+   "date": "2026-12-05T15:00Z",
+   "status": {
+    "clock": 0.0,
+    "displayClock": "0'",
+    "type": {
+     "id": "1",
+     "name": "STATUS_SCHEDULED",
+     "state": "pre",
+     "completed": false,
+     "description": "Scheduled",
+     "detail": "Sat, December 5th at 10:00 AM EST",
+     "shortDetail": "Scheduled"
+    }
+   },
+   "competitions": [
+    {
+     "competitors": [
+      {
+       "homeAway": "home",
+       "score": "0",
+       "team": {
+        "abbreviation": "MAN"
+       }
+      },
+      {
+       "homeAway": "away",
+       "score": "0",
+       "team": {
+        "abbreviation": "COV"
+       }
+      }
+     ],
+     "odds": [
+      {
+       "overUnder": 3.5,
+       "drawOdds": {
+        "moneyLine": 390
+       },
+       "moneyline": {
+        "home": {
+         "close": {
+          "odds": "-205"
+         }
+        },
+        "away": {
+         "close": {
+          "odds": "+475"
+         }
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

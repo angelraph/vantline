@@ -120,7 +120,7 @@ pub mod scorefeed {
         require!(g.status != STATUS_FINAL && g.status != STATUS_CANCELLED, ScoreError::GameClosed);
         require!(args.seq == g.seq.checked_add(1).ok_or(ScoreError::Overflow)?, ScoreError::BadSequence);
         require!((args.sources as u32).count_ones() >= feed.final_quorum as u32, ScoreError::NoQuorum);
-        require!(args.home_score != args.away_score, ScoreError::TiedFinal);
+        require!(g.can_tie() || args.home_score != args.away_score, ScoreError::TiedFinal);
 
         let now = Clock::get()?.unix_timestamp;
         g.seq = args.seq;
@@ -153,7 +153,7 @@ pub mod scorefeed {
         require!(now < g.final_ts + CHALLENGE_WINDOW_SECS, ScoreError::WindowClosed);
         require!(args.seq == g.seq.checked_add(1).ok_or(ScoreError::Overflow)?, ScoreError::BadSequence);
         require!((args.sources as u32).count_ones() >= feed.final_quorum as u32, ScoreError::NoQuorum);
-        require!(args.home_score != args.away_score, ScoreError::TiedFinal);
+        require!(g.can_tie() || args.home_score != args.away_score, ScoreError::TiedFinal);
         g.seq = args.seq;
         g.home_score = args.home_score;
         g.away_score = args.away_score;
@@ -201,7 +201,8 @@ pub struct Feed {
 pub struct Game {
     pub feed: Pubkey,
     pub game_id: u64,
-    /// 0 = NBA, 1 = NFL
+    /// 0 = NBA, 1 = NFL, 2 = Premier League, 3 = La Liga, 4 = Serie A, 5 = Bundesliga,
+    /// 6 = Ligue 1, 7 = Champions League
     pub sport: u8,
     pub home: [u8; 4],
     pub away: [u8; 4],
@@ -225,6 +226,11 @@ pub struct Game {
 }
 
 impl Game {
+    /// Basketball plays on until someone wins. A draw anywhere else is final, and not a home win.
+    pub fn can_tie(&self) -> bool {
+        self.sport != 0
+    }
+
     pub fn settled(&self, now: i64) -> bool {
         self.status == STATUS_FINAL && now >= self.final_ts + CHALLENGE_WINDOW_SECS
     }
@@ -351,7 +357,7 @@ pub enum ScoreError {
     BadPeriod,
     #[msg("Price must be <= 10000 bps")]
     BadPrice,
-    #[msg("A final score cannot be tied")]
+    #[msg("A basketball final cannot be tied")]
     TiedFinal,
     #[msg("Game is not final")]
     NotFinal,

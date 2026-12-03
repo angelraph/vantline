@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { SPORTS, isSoccer } from "@vantline/model";
 import type { GameView } from "@/lib/types";
 
 export function LiveDot({ className = "" }: { className?: string }) {
@@ -19,10 +20,12 @@ export function LiveBadge({ label = "LIVE" }: { label?: string }) {
 }
 
 export function TeamBadge({ abbr, logo, color, size = 28 }: { abbr: string; logo?: string; color?: string; size?: number }) {
-  const [err, setErr] = useState(false);
-  if (logo && !err) {
+  const [failed, setFailed] = useState<string[]>([]);
+  // A few clubs have no dark-background crest: fall back to the normal one, then to the letters.
+  const src = [logo, logo?.replace("/500-dark/", "/500/")].find((u) => u && !failed.includes(u));
+  if (src) {
     // eslint-disable-next-line @next/next/no-img-element
-    return <img src={logo} alt={abbr} width={size} height={size} onError={() => setErr(true)} className="shrink-0 object-contain" style={{ width: size, height: size }} />;
+    return <img src={src} alt={abbr} width={size} height={size} onError={() => setFailed((f) => [...f, src])} className="shrink-0 object-contain" style={{ width: size, height: size }} />;
   }
   return (
     <span
@@ -149,13 +152,35 @@ export function Pills<T extends string>({ value, options, onChange }: { value: T
 export function periodName(g: Pick<GameView, "sport" | "period">) {
   const p = g.period;
   if (!p) return "";
-  if (p <= 4) return g.sport === "nba" ? `Q${p}` : `Q${p}`;
+  if (isSoccer(g.sport)) return p === 1 ? "1st half" : p === 2 ? "2nd half" : "Extra time";
+  if (p <= 4) return `Q${p}`;
   return p === 5 ? "OT" : `${p - 4}OT`;
+}
+
+/** "Q3 4:12", or the minute for soccer ("67'"). secsLeft counts down within the period. */
+export function clockText(sport: GameView["sport"], period = 0, secsLeft = 0) {
+  if (!period) return "";
+  if (isSoccer(sport)) return `${Math.min(45 * period, Math.floor((45 * 60 * period - secsLeft) / 60) + 1)}'`;
+  const s = Math.floor(secsLeft);
+  return `${periodName({ sport, period })} ${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
+
+/** What buying a side means. Soccer markets ask "does the home team win?", so a draw goes with the away side. */
+export function sideLabel(g: Pick<GameView, "sport" | "home" | "away">, side: "home" | "away") {
+  return side === "home" ? g.home : isSoccer(g.sport) ? `${g.away} or draw` : g.away;
+}
+export function sideName(g: Pick<GameView, "sport" | "homeName" | "awayName">, side: "home" | "away") {
+  return side === "home" ? g.homeName : isSoccer(g.sport) ? `${g.awayName} or draw` : g.awayName;
+}
+
+/** When a market for this game opens on devnet. */
+export function opensText(g: Pick<GameView, "sport">) {
+  return isSoccer(g.sport) || g.sport === "nfl" ? "about a day before kickoff" : "90 minutes before tip-off";
 }
 
 /** Short live status like "Q3 4:12", "Half", "Final", "7:30 PM". */
 export function statusText(g: GameView) {
-  if (g.status === "final") return g.period > 4 ? "Final/OT" : "Final";
+  if (g.status === "final") return isSoccer(g.sport) ? "FT" : g.period > 4 ? "Final/OT" : "Final";
   if (g.status === "cancelled") return "Postponed";
   if (g.status === "scheduled") {
     const d = new Date(g.startTs * 1000);
@@ -164,18 +189,18 @@ export function statusText(g: GameView) {
     return sameDay ? time : `${d.toLocaleDateString([], { weekday: "short" })} ${time}`;
   }
   if (/half/i.test(g.clock)) return "Half";
+  if (isSoccer(g.sport)) return g.clock;
   if (/end/i.test(g.clock)) return g.clock.replace(/ of /i, " ").replace(/End/i, "End");
-  const m = Math.floor(g.clockSecs / 60), s = Math.floor(g.clockSecs % 60);
-  return `${periodName(g)} ${m}:${String(s).padStart(2, "0")}`;
+  return clockText(g.sport, g.period, g.clockSecs);
 }
 
 /** Fraction of regulation elapsed, for progress bars. */
 export function progress(g: GameView) {
   if (g.status === "final") return 1;
   if (g.status !== "live") return 0;
-  const per = g.sport === "nba" ? 720 : 900;
-  const p = Math.min(g.period, 4);
-  return Math.min(1, ((p - 1) * per + (per - g.clockSecs)) / (4 * per));
+  const { periodSecs: per, periods } = SPORTS[g.sport];
+  const p = Math.min(g.period, periods);
+  return Math.min(1, ((p - 1) * per + (per - g.clockSecs)) / (periods * per));
 }
 
 /** Home win probability for display: live market price if open, else model fair value. Kept within 1-99%. */

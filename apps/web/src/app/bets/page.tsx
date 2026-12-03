@@ -9,7 +9,7 @@ import { useTrader } from "@/lib/trading";
 import { useCluster } from "@/lib/cluster";
 import { fetchMarkets, marketState, quoteSwap } from "@/lib/pm-amm-helpers";
 import type { GameView } from "@/lib/types";
-import { LiveBadge, TeamBadge, statusText } from "@/components/ui";
+import { LiveBadge, TeamBadge, sideName, statusText } from "@/components/ui";
 import { short, usd } from "@/lib/format";
 
 type Pos = { g: GameView; side: "home" | "away"; shares: number; value: number; resolved: boolean; won: boolean | null };
@@ -109,7 +109,7 @@ export default function Bets() {
 
 function BetCard({ p }: { p: Pos }) {
   const { g, side } = p;
-  const name = side === "home" ? g.homeName : g.awayName;
+  const name = sideName(g, side);
   const color = side === "home" ? g.homeColor : g.awayColor;
   return (
     <Link href={`/game/${g.gameId}?side=${side}`} className="card card-hover block overflow-hidden">
