@@ -31,7 +31,7 @@ export default function Landing() {
               Every basket<br />moves <span className="text-gradient">the line.</span>
             </h1>
             <p className="rise mt-6 max-w-xl text-[17px] leading-relaxed text-muted" style={{ animationDelay: "160ms" }}>
-              Vantline puts a live market on every game. The price follows the score in real time, you can buy either side or cash out at any second, and every score is verified by two feeds and written to Solana.
+              Vantline puts a live market on every game. The price follows the score in real time, you can buy either side or cash out at any second, and every score is written to Solana. Finals need two feeds to agree.
             </p>
             <div className="rise mt-8 flex flex-wrap gap-3" style={{ animationDelay: "240ms" }}>
               <Link href="/markets" className="rounded-xl bg-brand-grad px-6 py-3.5 text-[15px] font-bold text-white shadow-lg shadow-brand/30 transition hover:brightness-110">Open live markets</Link>
@@ -123,7 +123,7 @@ export default function Landing() {
               <Big label="Games on-chain" v={stats?.gamesOnChain ?? 0} />
               <Big label="Verified score updates" v={stats?.scoreUpdates ?? 0} />
               <Big label="Shield rebalances" v={stats?.shieldRebalances ?? 0} />
-              <Big label="Recaptured for LPs" v={stats?.lvrRecapturedUsdc ?? 0} prefix="$" decimals={0} />
+              <Big label="Captured by the shield" v={stats?.lvrRecapturedUsdc ?? 0} prefix="$" decimals={0} />
             </div>
             <Link href="/stats" className="mt-8 inline-block text-[14px] font-semibold text-[#c4b0ff] hover:underline">Every number links to its transaction →</Link>
           </div>
@@ -249,7 +249,7 @@ const FLOW = [
 ];
 
 const TEASER = [
-  { q: "Do I need a wallet or money to try it?", a: "No. On devnet Vantline gives you a test wallet funded with test USDC the moment you arrive. It has no real value. Switch to mainnet when you want to use your own wallet and real USDC." },
+  { q: "Do I need a wallet or money to try it?", a: "You don't need money. On devnet Vantline makes a test wallet in your browser and funds it with test USDC, so there is nothing to install. You can also connect your own Phantom or Solflare. Mainnet needs your own wallet and real USDC, and no markets are open there yet." },
   { q: "Where do the prices come from?", a: "From the pm-AMM, a pool designed by Paradigm for outcomes that move like a running score. Our model estimates the fair win probability from the score, the clock and the pregame line, and the pool is kept there after every score." },
   { q: "How is the winner decided?", a: "The final score has to match across two independent sources before it is written on-chain. After a 30-minute window for corrections, the market settles and winners claim $1 per share." },
 ];

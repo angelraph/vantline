@@ -41,7 +41,7 @@ export function ReplayReport() {
           <div className="mt-1 text-[12px] text-dim">{pct(t.lostToSnipers / t.depositUsdc)} of {usd(t.depositUsdc, 0)} in LP deposits, after {usd(t.sniperFees, 0)} in fees</div>
         </div>
         <div className="card border-up/30 bg-up/5 p-5">
-          <div className="text-[12px] font-semibold text-muted">Shield on: kept for LPs</div>
+          <div className="text-[12px] font-semibold text-muted">Shield on: kept from snipers</div>
           <div className="mt-2 font-display text-3xl font-extrabold italic text-up">+{usd(t.recaptured, 0)}</div>
           <div className="mt-1 text-[12px] text-dim">pool moved to fair value on every score, no fee</div>
         </div>

@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { isValidElement, useMemo, useState } from "react";
 import { PageShell } from "@/components/PageShell";
 
 type QA = { q: string; a: React.ReactNode };
@@ -9,9 +9,9 @@ const SECTIONS: { title: string; items: QA[] }[] = [
     title: "Getting started",
     items: [
       { q: "What is Vantline?", a: "A place to trade live games. Every game gets a market where you buy the team you think will win. The price is the market's view of that team's chances, and it moves with every score until the final buzzer." },
-      { q: "Do I need money or a wallet to try it?", a: "No. On devnet you get a test wallet the moment you open the site, funded with test USDC. It has no real value and needs no sign-up. When you want to use your own wallet, tap \"Use my wallet\" and connect Phantom or Solflare." },
-      { q: "What's the difference between devnet and mainnet?", a: "Devnet is Solana's test network: same app, same markets, test money. Mainnet uses real USDC from your own wallet. The switch is in the header, and mainnet always asks you to confirm before you change over." },
-      { q: "Which sports are covered?", a: "The NBA, the NFL and soccer: the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. Markets open automatically for every game on the schedule." },
+      { q: "Do I need money or a wallet to try it?", a: "You don't need money. On devnet Vantline makes a test wallet in your browser and funds it with test USDC, which has no real value. There is nothing to install and no sign-up. Funding usually takes a few seconds; if the faucet is busy, try again. To use your own wallet on devnet, tap \"Use my wallet\" and connect Phantom or Solflare. Mainnet always needs your own wallet." },
+      { q: "What's the difference between devnet and mainnet?", a: "Devnet is Solana's test network. It's where Vantline's markets run today, with test money. Mainnet uses real USDC from your own wallet, and no Vantline markets are open there yet. The switch is in the header, and mainnet always asks you to confirm before you change over." },
+      { q: "Which sports are covered?", a: "The NBA, the NFL and soccer: the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. NBA and NFL markets open automatically before each game. A soccer match gets one when both score sources list it and it has published odds." },
       { q: "Is there an app?", a: "The site works like an app on your phone. In Safari or Chrome, use \"Add to Home Screen\" to get a full-screen icon." },
     ],
   },
@@ -21,7 +21,7 @@ const SECTIONS: { title: string; items: QA[] }[] = [
       { q: "How do prices work?", a: "Prices run from 1¢ to 99¢. A team at 64¢ has about a 64% chance of winning by the market's estimate. If you buy at 64¢ and they win, each share pays $1.00, so you make 36¢ a share. If they lose, the share is worth nothing." },
       { q: "Can I cash out before the game ends?", a: "Yes, at any second while the market is open. Open the game, go to Cash out, and you'll see what your shares are worth right now. You can take profit after a run or cut a loss before it gets worse." },
       { q: "What are the fees?", a: "There's a 2% fee on trades between USDC and team shares, built into the price you're quoted. Half goes to the pm-AMM protocol and half to the market creator, which is Vantline's own liquidity. Swapping one team's shares for the other's is free, and so is claiming winnings." },
-      { q: "Why did the price jump right after a score?", a: "That's the score shield. When a score is verified, the same transaction moves the pool to the new fair price. You never trade on a price that's a few seconds out of date, and neither does anyone else." },
+      { q: "Why did the price jump right after a score?", a: "That's the score shield. When a score is verified, the same transaction moves the pool to the new fair price. That leaves no gap between the recorded score and the price for a faster trader to use." },
       { q: "What's slippage?", a: "Bigger trades move the price more. The ticket shows your average price and the number of shares before you confirm. If the price moves too far while your trade is in flight, the trade is cancelled and nothing is spent." },
       { q: "Does overtime count?", a: "In the NBA and NFL, yes: those markets settle on the final result, including overtime. Soccer markets settle on 90 minutes plus stoppage time, without extra time or penalties." },
       { q: "What happens if a soccer match is drawn?", a: "Each soccer market asks one question: will the home team win? One side pays if they do. The other side pays if the match is drawn or the away team wins, and it is labelled that way, for example \"LIV or draw\"." },
@@ -41,22 +41,29 @@ const SECTIONS: { title: string; items: QA[] }[] = [
     title: "Liquidity and safety",
     items: [
       { q: "Who's on the other side of my trade?", a: "A pool of liquidity in the pm-AMM, a market maker designed by Paradigm for outcomes that behave like a running score. You always trade against the pool, so there's always a price." },
-      { q: "Can I provide liquidity?", a: <>Yes. Liquidity providers deposit USDC into a game's pool, and the shield keeps score sniping from draining it. See <Link href="/liquidity" className="font-semibold text-[#c4b0ff]">Provide liquidity</Link> for how it works and the risks.</> },
+      { q: "Can I provide liquidity?", a: <>Yes. You can deposit USDC into any open pool through the pm-AMM program. Today the value the shield captures goes to Vantline's keeper, which supplies the starting liquidity, not to other providers. See <Link href="/liquidity" className="font-semibold text-[#c4b0ff]">Provide liquidity</Link> for how it works and the risks.</> },
       { q: "What is a player pool?", a: "A pot for one game that players fund themselves. You pick a side and stake before the start, and the side that's right splits the whole pot in proportion to its stakes. There's no early cash out. The pool launches at the start if both sides have at least 1% of the pot. Otherwise every stake can be taken back from the game page." },
       { q: "What if a pool is never settled?", a: "Stakes sit in the pm-AMM program, not with Vantline. If a pool doesn't launch, the program refunds it. If it launches but isn't settled within a day of its market closing, anyone can call it off and every stake is returned." },
       { q: "Does Vantline hold my funds?", a: "No. Trades go straight from your wallet to the on-chain pool, and winnings are claimed back to your wallet. On devnet the test wallet's key lives only in your browser." },
-      { q: "What does Vantline control?", a: "The keeper posts scores and opens markets. It cannot post updates out of order, cannot post a final the two sources don't agree on, and cannot change a final once the challenge window closes. Everything it does is public." },
+      { q: "What does Vantline control?", a: "The keeper posts scores and opens markets. The ScoreFeed program stops it from posting updates out of order or changing a final once the 30-minute window closes. The keeper itself compares the two sources, and its key settles the markets, so you are trusting it to do both honestly. Every update and settlement is on-chain for anyone to check against the real result." },
       { q: "Is this legal where I live?", a: <>Prediction markets are restricted in some places. You're responsible for following the rules where you are, and you must be 18 or older. Read our <Link href="/terms" className="font-semibold text-[#c4b0ff]">terms</Link> and <Link href="/responsible-play" className="font-semibold text-[#c4b0ff]">responsible play</Link> pages.</> },
     ],
   },
 ];
+
+/** The plain text of an answer, so search also covers answers that contain links. */
+function textOf(n: React.ReactNode): string {
+  if (typeof n === "string" || typeof n === "number") return String(n);
+  if (Array.isArray(n)) return n.map(textOf).join("");
+  return isValidElement<{ children?: React.ReactNode }>(n) ? textOf(n.props.children) : "";
+}
 
 export default function Faq() {
   const [q, setQ] = useState("");
   const filtered = useMemo(() => {
     const s = q.trim().toLowerCase();
     if (!s) return SECTIONS;
-    return SECTIONS.map((sec) => ({ ...sec, items: sec.items.filter((i) => i.q.toLowerCase().includes(s) || (typeof i.a === "string" && i.a.toLowerCase().includes(s))) })).filter((s) => s.items.length);
+    return SECTIONS.map((sec) => ({ ...sec, items: sec.items.filter((i) => i.q.toLowerCase().includes(s) || textOf(i.a).toLowerCase().includes(s)) })).filter((s) => s.items.length);
   }, [q]);
   return (
     <PageShell eyebrow="Help" title="Frequently asked questions" intro="Everything about trading live games on Vantline, from your first trade to how a market settles.">

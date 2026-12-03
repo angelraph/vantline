@@ -5,7 +5,7 @@
 <h3 align="center">Live markets on every game, on Solana.</h3>
 
 <p align="center">
-  The price moves with every score. Cash out any second. Every score is verified by two feeds and written on-chain.
+  The price moves with every score. Cash out any second. Every score is written on-chain, and finals need two feeds to agree.
 </p>
 
 ---
@@ -16,7 +16,7 @@ Vantline runs an in-play market for every NBA and NFL game, and for soccer in th
 
 1. writes the score to the open **ScoreFeed** program,
 2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
-3. logs how much value that rebalance kept for liquidity providers in a memo.
+3. logs how much value that rebalance captured in a memo.
 
 That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here there is no stale price to trade, and the amount recaptured is auditable from chain.
 

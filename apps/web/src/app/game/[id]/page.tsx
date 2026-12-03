@@ -282,7 +282,7 @@ function ResolutionCards({ g, history }: { g: GameView; history: HistoryItem[] }
       <div className="card p-4">
         <div className="text-[11px] font-bold uppercase tracking-wider text-dim">LP shield</div>
         <div className="tabular mt-2 text-[22px] font-extrabold text-up">{usd(cap)}</div>
-        <p className="mt-1 text-[12px] text-muted">Recaptured for liquidity providers across {shields.length} score {shields.length === 1 ? "rebalance" : "rebalances"}.</p>
+        <p className="mt-1 text-[12px] text-muted">Captured by the shield across {shields.length} score {shields.length === 1 ? "rebalance" : "rebalances"}.</p>
       </div>
     </div>
   );

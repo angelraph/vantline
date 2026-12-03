@@ -41,7 +41,7 @@ export function ProofFeed({ g, history }: { g: GameView; history: HistoryItem[] 
                 {h.kind === "other" && <span className="text-muted">Transaction</span>}
                 {h.shield && (
                   <div className="mt-0.5 text-[12px] text-up">
-                    Shield: pool {pct(h.shield.pb)} → {pct(h.shield.pa)}, captured ${(h.shield.cap / 1e6).toFixed(2)} for LPs
+                    Shield: pool {pct(h.shield.pb)} → {pct(h.shield.pa)}, captured ${(h.shield.cap / 1e6).toFixed(2)}
                   </div>
                 )}
               </div>

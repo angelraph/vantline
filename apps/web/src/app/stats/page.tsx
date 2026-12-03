@@ -17,7 +17,7 @@ export default function Stats() {
     { k: "Verified score updates", v: data?.scoreUpdates ?? 0, note: "post_update instructions" },
     { k: "Finals recorded", v: data?.finals ?? 0, note: "two-source quorum" },
     { k: "Shield rebalances", v: data?.shieldRebalances ?? 0, note: "score + rebalance in one tx" },
-    { k: "Recaptured for LPs", v: data?.lvrRecapturedUsdc ?? 0, note: "value snipers would have taken", prefix: "$", d: 2 },
+    { k: "Captured by the shield", v: data?.lvrRecapturedUsdc ?? 0, note: "value snipers would have taken", prefix: "$", d: 2 },
     { k: "Liquidity in open markets", v: data?.liquidityUsdc ?? 0, note: "pool value right now", prefix: "$" },
   ];
   return (
