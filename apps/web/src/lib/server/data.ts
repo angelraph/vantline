@@ -288,6 +288,52 @@ export interface HistoryItem {
 
 const histStore = new Map<string, Map<string, HistoryItem>>();
 
+function fromMemo(sig: string, ts: number, memo: string | null | undefined): HistoryItem | null {
+  if (!memo) return null;
+  const at = memo.indexOf("vantline:{");
+  if (at < 0) return null;
+  let j: any;
+  try {
+    const body = memo.slice(at + "vantline:".length);
+    j = JSON.parse(body.slice(0, body.lastIndexOf("}") + 1));
+  } catch {
+    return null;
+  }
+  if (j.v !== 2) return null;
+  const item: HistoryItem = { sig, ts, kind: j.final ? "final" : "score", seq: num(j.seq), homeScore: num(j.h), awayScore: num(j.a), sources: num(j.src) };
+  if (j.final) item.fairBps = item.homeScore! > item.awayScore! ? 10_000 : 0;
+  else Object.assign(item, { period: num(j.p), clockMs: num(j.c), fairBps: num(j.f) });
+  if (j.shield) item.shield = { dir: j.dir, in: num(j.in), pb: num(j.pb), pa: num(j.pa), fair: num(j.fair), cap: num(j.cap) };
+  return item;
+}
+
+function fromLogs(sig: string, ts: number, logs: string[]): HistoryItem {
+  const item: HistoryItem = { sig, ts, kind: "other" };
+  for (const l of logs) {
+    if (l.startsWith("Program data: ")) {
+      const ev = events.decode(l.slice("Program data: ".length));
+      if (!ev) continue;
+      const d: any = camel(ev.data as any);
+      if (ev.name === "scoreUpdated" || ev.name === "ScoreUpdated") {
+        Object.assign(item, { kind: "score", seq: num(d.seq), period: num(d.period), clockMs: num(d.clockMs), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.fairBps), sources: num(d.sources) });
+      } else if (ev.name === "gameFinal" || ev.name === "GameFinal") {
+        Object.assign(item, { kind: "final", seq: num(d.seq), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.homeScore) > num(d.awayScore) ? 10_000 : 0 });
+      } else if (ev.name === "gameCreated" || ev.name === "GameCreated") {
+        item.kind = "created";
+      }
+    }
+    const memo = /Memo \(len \d+\): "vantline:(.*)"$/.exec(l);
+    if (memo) {
+      try {
+        const j = JSON.parse(memo[1].replace(/\\"/g, '"'));
+        if (j.shield) item.shield = j;
+      } catch {}
+    }
+  }
+  if (item.kind === "other" && logs.some((l) => l.includes("Instruction: SetMarket"))) item.kind = "market";
+  return item;
+}
+
 export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise<HistoryItem[]> {
   const cfg = getClusterConfig(cluster);
   return cached(`hist:${gamePdaStr}`, 12_000, async () => {
@@ -296,41 +342,28 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise
     const known = histStore.get(gamePdaStr) ?? new Map<string, HistoryItem>();
     histStore.set(gamePdaStr, known);
     // Only fetch transactions we haven't parsed before (public RPCs rate-limit getTransaction).
-    const ok = sigs.filter((s) => !s.err && !known.has(s.signature));
-    const out: HistoryItem[] = [];
-    for (let i = 0; i < Math.min(ok.length, 60); i += 5) {
-      const batch = ok.slice(i, i + 5);
-      const txs = await c.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
-      txs.forEach((tx, j) => {
-        const sig = batch[j].signature;
-        const ts = batch[j].blockTime ?? 0;
-        const logs = tx?.meta?.logMessages ?? [];
-        const item: HistoryItem = { sig, ts, kind: "other" };
-        for (const l of logs) {
-          if (l.startsWith("Program data: ")) {
-            const ev = events.decode(l.slice("Program data: ".length));
-            if (!ev) continue;
-            const d: any = camel(ev.data as any);
-            if (ev.name === "scoreUpdated" || ev.name === "ScoreUpdated") {
-              Object.assign(item, { kind: "score", seq: num(d.seq), period: num(d.period), clockMs: num(d.clockMs), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.fairBps), sources: num(d.sources) });
-            } else if (ev.name === "gameFinal" || ev.name === "GameFinal") {
-              Object.assign(item, { kind: "final", seq: num(d.seq), homeScore: num(d.homeScore), awayScore: num(d.awayScore), fairBps: num(d.homeScore) > num(d.awayScore) ? 10_000 : 0 });
-            } else if (ev.name === "gameCreated" || ev.name === "GameCreated") {
-              item.kind = "created";
-            }
-          }
-          const memo = /Memo \(len \d+\): "vantline:(.*)"$/.exec(l);
-          if (memo) {
-            try {
-              const j = JSON.parse(memo[1].replace(/\\"/g, '"'));
-              if (j.shield) item.shield = j;
-            } catch {}
-          }
-        }
-        if (item.kind === "other" && logs.some((l) => l.includes("Instruction: SetMarket"))) item.kind = "market";
-        out.push(item);
-        known.set(sig, item);
-      });
+    const fresh = sigs.filter((s) => !s.err && !known.has(s.signature));
+    // v2 keeper memos carry the whole update, and getSignaturesForAddress returns memo text,
+    // so most of the history comes from this one call.
+    const rest: typeof fresh = [];
+    for (const s of fresh) {
+      const item = fromMemo(s.signature, s.blockTime ?? 0, s.memo);
+      if (item) known.set(s.signature, item);
+      else rest.push(s);
+    }
+    // Older or non-memo transactions (game creation, market link): a few per call, best effort.
+    try {
+      for (let i = 0; i < Math.min(rest.length, 15); i += 5) {
+        const batch = rest.slice(i, i + 5);
+        const txs = await c.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
+        txs.forEach((tx, j) => {
+          if (!tx) return;
+          const sig = batch[j].signature;
+          known.set(sig, fromLogs(sig, batch[j].blockTime ?? 0, tx.meta?.logMessages ?? []));
+        });
+      }
+    } catch (e) {
+      console.warn("history tx fetch:", String((e as Error)?.message ?? e).split("\n")[0]);
     }
     return [...known.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.ts - b.ts);
   });

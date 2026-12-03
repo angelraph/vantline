@@ -84,6 +84,18 @@ export class Engine {
         await this.step(key, now);
         this.failures.delete(key);
       } catch (e: any) {
+        // A transaction can land after the process that sent it stopped, leaving the saved seq
+        // behind the chain. Resync from the game account and retry on the next tick.
+        const g = this.games[key];
+        if (g && this.chain.feedProgram && JSON.stringify(e?.logs ?? e?.message ?? "").includes("BadSequence")) {
+          const acct = await this.chain.fetchGame(BigInt(g.gameId)).catch(() => null);
+          if (acct) {
+            g.seq = Number(acct.seq);
+            this.save();
+            this.opt.log(`resynced ${key} seq to ${g.seq}`);
+            continue;
+          }
+        }
         // Back off failing games (30s, 60s, ... up to 5 min) so retries don't flood the RPC.
         const n = (this.failures.get(key) ?? 0) + 1;
         this.failures.set(key, n);
@@ -195,7 +207,9 @@ export class Engine {
 
     const upd = { seq, status: STATUS.live, period: f.period, clockMs: Math.round(f.clockSecs * 1000), homeScore: f.homeScore, awayScore: f.awayScore, fairBps, sources: c.sources };
     if (chain.feedProgram) ixs.push(await chain.ixPostUpdate(BigInt(g.gameId), upd));
-    else ixs.push(chain.ixMemo({ g: g.gameId, ...upd }));
+    // Compact record of the update (and shield, below) in one memo. Readers get the full game
+    // history from getSignaturesForAddress alone, without fetching every transaction.
+    const memo: Record<string, unknown> = { v: 2, g: g.gameId, seq, p: f.period, c: upd.clockMs, h: f.homeScore, a: f.awayScore, f: fairBps, src: c.sources };
 
     // Shield: move the pool to fair value with a fee-free YES<->NO swap from keeper inventory.
     let plan: ReturnType<typeof planRebalanceFromPrice> | null = null;
@@ -213,10 +227,11 @@ export class Engine {
           ixs.push(...(await chain.ixEnsureOutcomeAtas(market)));
           ixs.push(await chain.pm.ix.swap({ signer: chain.keeper.publicKey, market, direction: plan.direction, amountIn, minOutput: minOutput(q, 150), creatorAuthority: m.authority }));
           // Auditable shield record in the same tx: anyone can recompute LVR recaptured from chain.
-          ixs.push(chain.ixMemo({ shield: 1, g: g.gameId, seq, dir: plan.direction, in: amountIn, pb: Math.round(plan.priceBefore * 1e4), pa: Math.round(plan.priceAfter * 1e4), fair: fairBps, cap: Math.round(plan.capturedValue) }));
+          Object.assign(memo, { shield: 1, dir: plan.direction, in: amountIn, pb: Math.round(plan.priceBefore * 1e4), pa: Math.round(plan.priceAfter * 1e4), fair: fairBps, cap: Math.round(plan.capturedValue) });
         } else plan = null;
       }
     }
+    ixs.push(chain.ixMemo(memo));
 
     if (this.opt.dryRun) {
       this.opt.log(`[dry] score ${g.away} ${f.awayScore} @ ${g.home} ${f.homeScore} P${f.period} fair=${fairBps}`, { plan });
@@ -234,6 +249,7 @@ export class Engine {
       g.rebalances += 1;
     }
     this.save();
+    if (plan) await this.topUpInventory(g, market).catch((e) => this.opt.log(`top-up ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`));
     this.event("score", g, {
       sig, seq, period: f.period, clock: f.clockSecs, home: f.homeScore, away: f.awayScore, fairBps, sources: c.sources,
       shield: plan ? { dir: plan.direction, amountIn: plan.amountIn, before: plan.priceBefore, after: plan.priceAfter, captured: plan.capturedValue } : null,
@@ -245,10 +261,11 @@ export class Engine {
     const fin = c.final!;
     const seq = g.seq + 1;
     if (this.opt.dryRun) return this.opt.log(`[dry] final ${g.away} ${fin.awayScore} @ ${g.home} ${fin.homeScore}`);
-    const ix = chain.feedProgram
-      ? await chain.ixFinalize(BigInt(g.gameId), { seq, homeScore: fin.homeScore, awayScore: fin.awayScore, sources: fin.sources })
-      : chain.ixMemo({ g: g.gameId, seq, final: true, homeScore: fin.homeScore, awayScore: fin.awayScore, sources: fin.sources });
-    const sig = await chain.send([ix]);
+    const memo = chain.ixMemo({ v: 2, g: g.gameId, seq, final: 1, h: fin.homeScore, a: fin.awayScore, src: fin.sources });
+    const ixs = chain.feedProgram
+      ? [await chain.ixFinalize(BigInt(g.gameId), { seq, homeScore: fin.homeScore, awayScore: fin.awayScore, sources: fin.sources }), memo]
+      : [memo];
+    const sig = await chain.send(ixs);
     g.seq = seq;
     g.lastHome = fin.homeScore;
     g.lastAway = fin.awayScore;
@@ -274,6 +291,29 @@ export class Engine {
     this.save();
     this.event("resolved", g, { sig, winner: g.winner });
     await this.recycle(g, market);
+  }
+
+  /**
+   * Keep both sides of the shield inventory stocked. Buying YES and NO in proportion to the
+   * current price leaves the pool price roughly where it is (net cost ~1%: half the fee
+   * comes back to the keeper as market creator).
+   */
+  private async topUpInventory(g: GameRecord, market: PublicKey) {
+    const chain = this.chain;
+    const bal = await chain.outcomeBalances(market);
+    const low = 8_000_000;
+    if (Math.min(bal.yes, bal.no) >= low) return;
+    const total = Math.min(this.opt.inventoryUsdc, Math.floor(bal.usdc / 1e6) - 5) * 1_000_000;
+    if (total < 5_000_000) return;
+    for (const dir of ["usdcToYes", "usdcToNo"] as const) {
+      const m = await chain.pm.fetchMarket(market);
+      if (!m || m.resolved) return;
+      const p = marketState(m).price;
+      const amt = Math.round(total * (dir === "usdcToYes" ? p : 1 - p));
+      if (amt < 1_000_000) continue;
+      const sig = await chain.pm.send.swap(market, dir, amt, minOutput(quoteSwap(m, dir, amt), 300));
+      this.event("inventory_topped_up", g, { dir, amt, sig });
+    }
   }
 
   /** After settlement, pull the keeper's liquidity and winning inventory back so the next slate can be funded. */

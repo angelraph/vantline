@@ -65,7 +65,7 @@ export function parseCbs(sport: Sport, html: string, seenAt = Date.now()): FeedG
 
 export async function fetchCbs(sport: Sport): Promise<FeedGame[]> {
   const r = await fetch(cbsUrl(sport), {
-    headers: { "user-agent": UA, accept: "text/html,application/xhtml+xml", "accept-language": "en-US,en;q=0.9" },
+    headers: { "user-agent": UA, accept: "*/*" },
   });
   if (!r.ok) throw new Error(`cbs ${r.status}`);
   return parseCbs(sport, await r.text());
