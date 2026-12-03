@@ -4,7 +4,7 @@ import { BorshAccountsCoder, BorshEventCoder } from "@anchor-lang/core";
 import { PmAmmClient } from "@pm-amm/sdk";
 import { getClusterConfig, type Cluster } from "@vantline/config";
 import {
-  ALL_SPORTS, LEAGUES, homeWinProb, isSoccer, phi, phiInv, pregameHomeProb, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, sportFromCode, type Sport,
+  ALL_SPORTS, LEAGUES, homeWinProb, isSoccer, phi, phiInv, poolGameId, poolProblem, pregameHomeProb, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, sportFromCode, type Sport,
 } from "@vantline/model";
 import idl from "@vantline/config/idl/scorefeed.json";
 import { marketState } from "../pm-amm-helpers";
@@ -17,6 +17,19 @@ export interface MarketView {
   winner: "home" | "away" | null;
   secondsLeft: number;
   poolUsdc: number;
+}
+
+/** A user-funded pool for a game (see packages/model/src/pools). */
+export interface PoolView {
+  address: string;
+  homeUsdc: number;
+  awayUsdc: number;
+  commitEndTs: number;
+  launched: boolean;
+  refunding: boolean;
+  settled: boolean;
+  voided: boolean;
+  winner: "home" | "away" | null;
 }
 
 export interface GameView {
@@ -52,6 +65,7 @@ export interface GameView {
   detail?: string;
   onchain?: { seq: number; homeScore: number; awayScore: number; fairBps: number; sources: number; updatedTs: number; status: number; finalTs: number };
   market?: MarketView;
+  pools?: PoolView[];
 }
 
 const coder = new BorshAccountsCoder(idl as any);
@@ -255,6 +269,39 @@ async function keeperMarkets(cluster: Cluster): Promise<Map<string, string>> {
   });
 }
 
+/** Every pool the keeper is asked to settle, by game id. Pools with unfair terms are left out later. */
+async function poolVaults(cluster: Cluster): Promise<{ address: string; gameId: string; a: any }[]> {
+  const cfg = getClusterConfig(cluster);
+  if (!cfg.pools) return [];
+  return cached(`pools:${cluster}`, 6000, async () => {
+    const client = PmAmmClient.readOnly(conn(cluster), new PublicKey(cfg.pmAmmProgram), new PublicKey(cfg.usdcMint));
+    const all = await (client.program.account as any).betVault.all([{ memcmp: { offset: 40, bytes: cfg.keeper } }]);
+    return all.flatMap(({ publicKey, account }: any) => {
+      const gameId = poolGameId(Buffer.from(account.name).toString("utf8").replace(/\0+$/, ""));
+      return gameId ? [{ address: publicKey.toBase58(), gameId, a: account }] : [];
+    });
+  });
+}
+
+function poolsFor(cluster: Cluster, g: GameView, vaults: Awaited<ReturnType<typeof poolVaults>>): PoolView[] {
+  const cfg = getClusterConfig(cluster);
+  return vaults
+    .filter(({ gameId, a }) => gameId === g.gameId && !poolProblem(
+      {
+        resolver: a.resolver.toBase58(), collateralMint: a.collateralMint.toBase58(), commitEndTs: num(a.commitEndTs), marketEndTs: num(a.marketEndTs),
+        lpBps: num(a.lpBps), allowlistLen: num(a.allowlistLen), voidGraceSecs: num(a.voidGraceSecs),
+      },
+      { keeper: cfg.keeper, usdcMint: cfg.usdcMint, startTs: g.startTs, sport: g.sport },
+    ))
+    .map(({ address, a }): PoolView => ({
+      address, homeUsdc: num(a.yesTotal) / 1e6, awayUsdc: num(a.noTotal) / 1e6, commitEndTs: num(a.commitEndTs),
+      launched: a.launched, refunding: a.refunding, settled: a.settled, voided: a.voided,
+      winner: num(a.winningSide) === 1 ? "home" : num(a.winningSide) === 2 ? "away" : null,
+    }))
+    // Everyone is sent to the same pool: the biggest, then a fixed order.
+    .sort((x, y) => y.homeUsdc + y.awayUsdc - (x.homeUsdc + x.awayUsdc) || (x.address < y.address ? -1 : 1));
+}
+
 async function markets(cluster: Cluster, addrs: string[]): Promise<Map<string, MarketView>> {
   const out = new Map<string, MarketView>();
   if (addrs.length === 0) return out;
@@ -328,9 +375,10 @@ export async function findGame(cluster: Cluster, id: string): Promise<GameView |
 
 async function withChain(cluster: Cluster, source: GameView[]): Promise<GameView[]> {
   const games = structuredClone(source);
-  const [sf, km] = await Promise.all([
+  const [sf, km, vaults] = await Promise.all([
     scoreFeedGames(cluster, games.map((g) => g.gameId)).catch((e) => (console.error("scorefeed read failed:", e?.message ?? e), [] as SfRec[])),
     keeperMarkets(cluster).catch(() => new Map<string, string>()),
+    poolVaults(cluster).catch((e) => (console.error("pool read failed:", String(e?.message ?? e).slice(0, 80)), [])),
   ]);
   const byId = new Map(sf.map((x) => [x.gameId, x]));
   const marketAddrs: string[] = [];
@@ -352,6 +400,8 @@ async function withChain(cluster: Cluster, source: GameView[]): Promise<GameView
     const a = (g as any)._m;
     delete (g as any)._m;
     if (a && ms.has(a)) g.market = ms.get(a);
+    const pools = poolsFor(cluster, g, vaults);
+    if (pools.length) g.pools = pools;
   }
   const order = { live: 0, scheduled: 1, final: 2, cancelled: 3 } as const;
   return games.sort((a, b) => order[a.status] - order[b.status] || a.startTs - b.startTs);

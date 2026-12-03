@@ -24,6 +24,12 @@ export interface ClusterConfig {
   faucet: boolean;
   /** Whether the Vantline keeper runs on this cluster (auto markets + score shield). */
   keeperLive: boolean;
+  /** Keeper wallet on this cluster: creates markets and settles user-funded pools. */
+  keeper: string;
+  /** User-funded pools can be opened here. */
+  pools: boolean;
+  /** What opening a pool costs its creator up front (lamports), so the keeper's launch rent is never out of anyone else's pocket. */
+  poolDepositLamports: number;
   explorerTx: (sig: string) => string;
   explorerAccount: (addr: string) => string;
 }
@@ -40,6 +46,7 @@ const PUBLIC = {
   mainnetRpc: process.env.NEXT_PUBLIC_MAINNET_RPC || undefined,
   mainnetScoreFeed: process.env.NEXT_PUBLIC_MAINNET_SCOREFEED || undefined,
   mainnetKeeper: process.env.NEXT_PUBLIC_MAINNET_KEEPER || undefined,
+  mainnetPools: process.env.NEXT_PUBLIC_MAINNET_POOLS || undefined,
 };
 
 export const PM_AMM_PROGRAM = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
@@ -65,6 +72,9 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
       realMoney: true,
       faucet: false,
       keeperLive: (PUBLIC.mainnetKeeper ?? env("MAINNET_KEEPER")) === "1",
+      keeper: "76BmPkrYYyrPJrzX9adtn3p8dYbn1zf1TZUMVdXVnoiM",
+      pools: (PUBLIC.mainnetPools ?? env("MAINNET_POOLS")) === "1",
+      poolDepositLamports: 35_000_000,
       explorerTx: s.tx,
       explorerAccount: s.acct,
     };
@@ -81,6 +91,9 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
     realMoney: false,
     faucet: true,
     keeperLive: true,
+    keeper: "3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB",
+    pools: true,
+    poolDepositLamports: 0,
     explorerTx: s.tx,
     explorerAccount: s.acct,
   };

@@ -7,7 +7,7 @@
  *
  * Env: KEEPER_KEYPAIR (default keys/keeper-<cluster>.json), DEVNET_RPC / MAINNET_RPC,
  *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba), where "soccer" means every soccer league
- *      Mainnet only: MAINNET_GAMES (required), MAX_MARKETS (1), MIN_SOL (0.005)
+ *      Mainnet only: MAINNET_GAMES (required, unless MAINNET_POOLS=1), MAX_MARKETS (1), MIN_SOL (0.005)
  */
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ import { ALL_SPORTS, SOCCER_SPORTS, isSoccer, isSport } from "@vantline/model";
 import { Chain, loadKeypair } from "./chain";
 import { ConsensusBook } from "./consensus";
 import { Engine } from "./engine";
+import { PoolKeeper } from "./pools";
 import { fetchCbs } from "./feeds/cbs";
 import { fetchEspn } from "./feeds/espn";
 import { SoccerPoller } from "./soccer-poll";
@@ -47,6 +48,10 @@ const mainnetLimits =
         minSolLamports: Math.round(Number(process.env.MIN_SOL ?? 0.005) * 1e9),
       }
     : undefined;
+
+// With MAINNET_POOLS=1 and no MAINNET_GAMES, the keeper opens no markets of its own. It only launches
+// and settles pools that users opened and paid for, so it needs no funding.
+const poolsOnly = cluster === "mainnet" && cfg.pools && !mainnetLimits?.games.length;
 
 function log(msg: string, extra?: Record<string, unknown>) {
   const t = new Date().toISOString().slice(11, 19);
@@ -108,7 +113,7 @@ async function main() {
     log("mainnet keeper is disabled (set MAINNET_KEEPER=1 once the keeper wallet is funded). Use --dry to preview.");
     process.exit(1);
   }
-  if (cluster === "mainnet" && !mainnetLimits?.games?.length) {
+  if (cluster === "mainnet" && !mainnetLimits?.games?.length && !poolsOnly) {
     log("mainnet needs MAINNET_GAMES (comma-separated ESPN game ids or AWAY@HOME), so the keeper only opens markets you chose.");
     process.exit(1);
   }
@@ -147,6 +152,8 @@ async function main() {
     log,
   });
 
+  const pools = cfg.pools && !dryRun ? new PoolKeeper(chain, book, { dataDir: join(ROOT, "data"), depositLamports: cfg.poolDepositLamports, challengeSecs: 30 * 60, log }) : null;
+
   // CBS is slower and fails more often than ESPN, so it runs on its own schedule.
   let cbsBusy = false;
   let lastCbs = 0;
@@ -167,7 +174,7 @@ async function main() {
   const catchUp = async () => {
     if (Date.now() - lastCatchUp < 60_000) return;
     lastCatchUp = Date.now();
-    for (const { sport, ymd } of engine.missingDates()) {
+    for (const { sport, ymd } of [...engine.missingDates(), ...(pools?.missingDates() ?? [])]) {
       for (const get of [fetchEspn, fetchCbs]) {
         await get(sport, ymd).then((g) => book.ingest(g)).catch((e) => log(`${get === fetchEspn ? "espn" : "cbs"} ${sport} ${ymd} failed: ${firstLine(e)}`));
       }
@@ -184,7 +191,8 @@ async function main() {
     await Promise.all(sports.map((s) => fetchEspn(s).then((g) => book.ingest(g)).catch((e) => log(`espn ${s} failed: ${firstLine(e)}`))));
     void catchUp();
     // Not awaited: a slow transaction for one game must not delay the next look at the others.
-    void engine.tick().catch((e) => log(`tick: ${firstLine(e)}`));
+    void pools?.tick().catch((e) => log(`pools: ${firstLine(e)}`));
+    if (!poolsOnly) void engine.tick().catch((e) => log(`tick: ${firstLine(e)}`));
     if (cfg.faucet && !dryRun && Date.now() - lastFaucet > 15 * 60_000) {
       lastFaucet = Date.now();
       void fundDevnet(chain).catch(() => {});

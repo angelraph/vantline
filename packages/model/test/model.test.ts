@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import * as sdk from "@pm-amm/sdk/math";
-import { capitalPhi, homeWinProb, parseClock, phiInv, planRebalance, pregameHomeProb, priceFromReserves, reservesAtPrice, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, toSeedBps } from "../src/index";
+import { capitalPhi, homeWinProb, parseClock, phiInv, planRebalance, poolGameId, poolMarketSecs, poolName, poolPayout, poolProblem, pregameHomeProb, priceFromReserves, reservesAtPrice, secondsRemaining, soccerHalfLeft, spreadFromMoneyline, toSeedBps } from "../src/index";
 
 describe("normal distribution", () => {
   it("matches the pm-AMM SDK cdf / inverse", () => {
@@ -138,5 +138,24 @@ describe("soccer", () => {
     expect(soccerHalfLeft(1, 600)).toBe(2100);
     expect(soccerHalfLeft(2, 5400)).toBe(0);
     expect(secondsRemaining("epl", 1, 2700)).toBe(5580);
+  });
+});
+
+describe("user-funded pools", () => {
+  const want = { keeper: "K", usdcMint: "U", startTs: 10_000, sport: "epl" as const };
+  const ok = { resolver: "K", collateralMint: "U", commitEndTs: 9_940, marketEndTs: 9_940 + poolMarketSecs("epl"), lpBps: 0, allowlistLen: 0, voidGraceSecs: 86_400 };
+  it("accepts a fair pool and names what is wrong with the others", () => {
+    expect(poolProblem(ok, want)).toBeNull();
+    for (const bad of [{ resolver: "X" }, { collateralMint: "X" }, { commitEndTs: 10_001 }, { lpBps: 5000 }, { allowlistLen: 1 }, { marketEndTs: 10_000 }, { voidGraceSecs: 30 * 86_400 }])
+      expect(poolProblem({ ...ok, ...bad }, want)).toBeTruthy();
+  });
+  it("keeps the game id in the name", () => {
+    expect(poolGameId(poolName({ home: "TOT", away: "FUL", sport: "epl", gameId: "401878749" }))).toBe("401878749");
+    expect(poolGameId("TOT beats FUL? EPL 12/03")).toBeNull();
+  });
+  it("splits the whole pot among the winners", () => {
+    expect(poolPayout(6, 0, 4)).toBe(10);
+    expect(poolPayout(5, 5, 10)).toBe(10);
+    expect(poolPayout(6, 6, 4, true)).toBe(10);
   });
 });

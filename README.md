@@ -52,6 +52,12 @@ P(home wins) = Φ( (m − s·f) / (σ·√f) )
 
 `σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Soccer uses a goal model instead (`packages/model/src/soccer.ts`): expected goals from the three-way odds and the over/under line, Poisson arrivals, and a price refresh every time the fair value drifts by 2 points. A soccer market asks "does the home team win in 90 minutes?", so a draw settles it to NO. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
 
+## Player pools
+
+Any upcoming game can also have a player pool, opened and paid for by a user's own wallet (`packages/model/src/pools.ts`, `keeper/src/pools.ts`). It is a pm-AMM bet vault: stakes close a minute before the start, none of the pot goes into a tradable pool, and the winning side splits it. The keeper is the resolver. It launches the pool, waits for a two-source final plus the 30-minute correction window, and settles. It never holds stakes.
+
+On mainnet the wallet that opens a pool also pays a 0.035 SOL launch deposit, because launching locks about 0.028 SOL of rent. If the pool doesn't launch, the deposit goes back less 0.001 SOL, and the program refunds every stake.
+
 ## Replay: shield on vs. off
 
 `keeper/src/replay.ts` takes the score updates the keeper actually posted and runs each game through the pm-AMM twice. With the shield off, the pool keeps the old price after a score and a sniper makes the most profitable USDC trade against it, paying the 2% fee. With it on, the score transaction moves the pool to fair value first. Feed gaps of more than three minutes of game clock are skipped.
@@ -102,6 +108,7 @@ The keeper key is read from `keys/keeper-devnet.json` (created if missing). On d
 | `NEXT_PUBLIC_MAINNET_KEEPER_PUBKEY` | web | Finds mainnet markets opened by the keeper |
 | `SCOREFEED_AUTHORITY` | web | Feed authority whose game accounts are read (defaults to the devnet keeper) |
 | `SPORTS` | keeper | `nba`, `nfl`, `soccer` (all six competitions) or a single league such as `epl`, comma-separated |
+| `MAINNET_POOLS=1` / `NEXT_PUBLIC_MAINNET_POOLS=1` | keeper, web | Turns on player pools on mainnet |
 | `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
 
 ### Building the program

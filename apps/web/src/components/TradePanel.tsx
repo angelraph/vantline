@@ -69,7 +69,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
           {g.status === "final"
             ? "This game didn't have a market."
             : cfg.realMoney
-              ? "There is no mainnet market for this game yet. The odds shown are the model's fair value. Switch to devnet to trade with test USDC."
+              ? "There is no mainnet market for this game yet. The odds shown are the model's fair value. " + (cfg.pools ? "You can stake against other players in the pool below." : "Switch to devnet to trade with test USDC.")
               : `This market opens ${opensText(g)}, seeded at the pregame line. The odds shown now are the model's fair value.`}
         </p>
       </div>

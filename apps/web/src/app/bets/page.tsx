@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
+import { poolPayout } from "@vantline/model";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { useRecentGames } from "@/lib/useGames";
@@ -12,7 +13,7 @@ import type { GameView } from "@/lib/types";
 import { LiveBadge, TeamBadge, sideName, statusText } from "@/components/ui";
 import { short, usd } from "@/lib/format";
 
-type Pos = { g: GameView; side: "home" | "away"; shares: number; value: number; resolved: boolean; won: boolean | null };
+type Pos = { g: GameView; side: "home" | "away"; shares: number; value: number; resolved: boolean; won: boolean | null; pool?: { address: string; refund: boolean } };
 
 export default function Bets() {
   const t = useTrader();
@@ -23,7 +24,8 @@ export default function Bets() {
   const [positions, setPositions] = useState<Pos[] | null>(null);
 
   const withMarket = (data?.games ?? []).filter((g) => g.market);
-  const key = withMarket.map((g) => g.market!.address).join(",");
+  const withPool = (data?.games ?? []).flatMap((g) => (g.pools ?? []).map((p) => ({ g, p })));
+  const key = [...withMarket.map((g) => g.market!.address), ...withPool.map((x) => x.p.address)].join(",");
 
   const owner = t.publicKey?.toBase58();
   useEffect(() => setPositions(null), [owner, cfg.cluster]);
@@ -53,6 +55,22 @@ export default function Bets() {
           out.push({ g, side, shares: amt / 1e6, value, resolved: !!st?.resolved, won });
         }
       });
+      const stakes: any[] = withPool.length
+        ? await (t.readClient.program.account as any).betPosition.fetchMultiple(withPool.map((x) => t.readClient.betPosition(new PublicKey(x.p.address), t.publicKey!)))
+        : [];
+      withPool.forEach(({ g, p }, i) => {
+        if (!stakes[i]) return;
+        for (const side of ["home", "away"] as const) {
+          const stake = Number(side === "home" ? stakes[i].yesAmount : stakes[i].noAmount) / 1e6;
+          if (stake <= 0) continue;
+          const [mine, other] = side === "home" ? [p.homeUsdc, p.awayUsdc] : [p.awayUsdc, p.homeUsdc];
+          // Not launched within ten minutes of closing means it never will be.
+          const refund = p.voided || p.refunding || (!p.launched && Date.now() / 1000 > p.commitEndTs + 600);
+          const won = p.settled ? p.winner === side : null;
+          const value = refund ? stake : won === false ? 0 : poolPayout(stake, mine, other, true);
+          out.push({ g, side, shares: stake, value, resolved: p.settled && !p.voided, won: p.voided ? null : won, pool: { address: p.address, refund } });
+        }
+      });
       if (!stop) setPositions(out);
     })().catch(() => {}); // RPC busy: keep what is shown, the next poll tries again
     return () => {
@@ -64,7 +82,7 @@ export default function Bets() {
   const active = (positions ?? []).filter((p) => !p.resolved);
   const settled = (positions ?? []).filter((p) => p.resolved);
   const list = tab === "active" ? active : settled;
-  const totalValue = active.reduce((s, p) => s + p.value, 0);
+  const totalValue = active.reduce((s, p) => s + (p.pool ? p.shares : p.value), 0);
 
   return (
     <div className="mx-auto max-w-3xl px-4 pb-10 pt-6 sm:px-6">
@@ -100,7 +118,7 @@ export default function Bets() {
         </div>
       ) : (
         <div className="mt-6 space-y-3">
-          {list.map((p) => <BetCard key={`${p.g.gameId}-${p.side}`} p={p} />)}
+          {list.map((p) => <BetCard key={`${p.pool?.address ?? p.g.gameId}-${p.side}`} p={p} />)}
         </div>
       )}
     </div>
@@ -126,16 +144,16 @@ function BetCard({ p }: { p: Pos }) {
         <TeamBadge abbr={side === "home" ? g.home : g.away} logo={side === "home" ? g.homeLogo : g.awayLogo} color={color} size={36} />
         <div className="min-w-0 flex-1">
           <div className="truncate text-[16px] font-bold" style={{ color }}>{name}</div>
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-dim">Moneyline</div>
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-dim">{p.pool ? "Player pool" : "Moneyline"}</div>
           <div className="mt-0.5 truncate text-[13px] text-muted">{g.awayName} @ {g.homeName} {g.status !== "scheduled" && `· ${g.awayScore}-${g.homeScore}`}</div>
         </div>
         <div className="text-right">
-          <div className="tabular text-[16px] font-extrabold">{p.shares.toFixed(2)}</div>
-          <div className="text-[11px] text-dim">shares</div>
+          <div className="tabular text-[16px] font-extrabold">{p.pool ? usd(p.shares) : p.shares.toFixed(2)}</div>
+          <div className="text-[11px] text-dim">{p.pool ? "stake" : "shares"}</div>
         </div>
       </div>
       <div className="flex justify-between bg-panel-2 px-4 py-2.5 text-[13px]">
-        <span className="text-muted">{p.resolved ? (p.won ? "Payout" : "Result") : "Cash out value"}</span>
+        <span className="text-muted">{p.pool?.refund ? "Refund on game page" : p.resolved ? (p.won ? "Payout" : "Result") : p.pool ? "Pays, as stakes stand" : "Cash out value"}</span>
         <span className={`tabular font-bold ${p.won ? "text-up" : ""}`}>{p.resolved && !p.won ? "$0.00" : usd(p.value)}{p.won ? " · claim on game page" : ""}</span>
       </div>
     </Link>

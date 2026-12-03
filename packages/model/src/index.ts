@@ -233,3 +233,4 @@ export function lEffAt(lZero: number, endTs: number, nowTs: number): number {
 export * from "./replay";
 export * from "./leagues";
 export * from "./soccer";
+export * from "./pools";
