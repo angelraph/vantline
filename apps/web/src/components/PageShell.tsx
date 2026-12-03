@@ -4,7 +4,7 @@ export function PageShell({ eyebrow, title, intro, children, wide }: { eyebrow?:
   return (
     <div className={`mx-auto px-4 pb-10 pt-10 sm:px-6 ${wide ? "max-w-6xl" : "max-w-3xl"}`}>
       <header className="relative">
-        <div className="pointer-events-none absolute -left-20 -top-24 h-64 w-96 rounded-full bg-[radial-gradient(closest-side,rgba(139,92,246,.25),transparent)]" />
+        <div className="pointer-events-none absolute -top-24 left-0 h-64 w-72 sm:-left-20 sm:w-96 rounded-full bg-[radial-gradient(closest-side,rgba(139,92,246,.25),transparent)]" />
         {eyebrow && <p className="relative text-[12px] font-bold uppercase tracking-[0.18em] text-brand">{eyebrow}</p>}
         <h1 className="relative mt-2 font-display text-4xl font-extrabold italic leading-tight tracking-tight sm:text-5xl">{title}</h1>
         {intro && <p className="relative mt-4 max-w-2xl text-[17px] leading-relaxed text-muted">{intro}</p>}

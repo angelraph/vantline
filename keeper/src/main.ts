@@ -117,6 +117,13 @@ async function main() {
   }
 }
 
+// RPC clients can reject from internal callbacks (e.g. a 429 during confirmation) outside any
+// await we control. Log it and keep the loop running rather than dropping every live game.
+const firstLine = (e: any) => String(e?.message ?? e).split("\n")[0].trim();
+const stamp = () => new Date().toISOString().slice(11, 19);
+process.on("unhandledRejection", (e) => console.error(`[${stamp()}] unhandled: ${firstLine(e)}`));
+process.on("uncaughtException", (e) => console.error(`[${stamp()}] uncaught: ${firstLine(e)}`));
+
 main().catch((e) => {
   console.error(e);
   process.exit(1);

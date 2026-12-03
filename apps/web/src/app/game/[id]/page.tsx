@@ -104,6 +104,11 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
 
       {/* mobile trade bar + bottom sheet */}
       <div className="fixed inset-x-0 bottom-[60px] z-30 border-t border-line bg-bg/95 p-3 backdrop-blur-xl lg:hidden">
+        {g.status === "final" || g.status === "cancelled" ? (
+          <button onClick={() => setTicket(true)} className="h-11 w-full rounded-xl border border-line-2 bg-panel-2 text-[14px] font-bold">
+            {g.status === "cancelled" ? "Game cancelled" : g.market ? "Final · view or claim your position" : "Final"}
+          </button>
+        ) : (
         <div className="grid grid-cols-2 gap-2">
           {(["away", "home"] as const).map((s) => {
             const p = homeProbBps(g);
@@ -116,6 +121,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
             );
           })}
         </div>
+        )}
       </div>
       {ticket && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/60 lg:hidden" onClick={() => setTicket(false)}>

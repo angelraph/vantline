@@ -66,10 +66,10 @@ export default function Bets() {
     <div className="mx-auto max-w-3xl px-4 pb-10 pt-6 sm:px-6">
       <h1 className="font-display text-2xl font-bold italic tracking-tight sm:text-3xl">My bets</h1>
 
-      <div className="mt-5 grid grid-cols-3 gap-3">
+      <div className="mt-5 grid grid-cols-3 gap-2 sm:gap-3">
         <Tile k="Cash" v={t.balances ? usd(t.balances.usdc) : "—"} />
-        <Tile k="Open positions" v={usd(totalValue)} />
-        <Tile k="Wallet" v={t.publicKey ? short(t.publicKey.toBase58()) : "—"} href={t.publicKey ? cfg.explorerAccount(t.publicKey.toBase58()) : undefined} />
+        <Tile k="Positions" v={usd(totalValue)} />
+        <Tile k="Wallet" v={t.publicKey ? short(t.publicKey.toBase58(), 3) : "—"} href={t.publicKey ? cfg.explorerAccount(t.publicKey.toBase58()) : undefined} />
       </div>
 
       <div className="mt-6 flex border-b border-line text-[15px] font-bold">
@@ -141,9 +141,9 @@ function BetCard({ p }: { p: Pos }) {
 function Tile({ k, v, href }: { k: string; v: string; href?: string }) {
   const inner = (
     <>
-      <div className="text-[11px] font-bold uppercase tracking-wider text-dim">{k}</div>
-      <div className="tabular mt-1 truncate text-[17px] font-extrabold">{v}</div>
+      <div className="truncate text-[10px] font-bold uppercase tracking-wider text-dim sm:text-[11px]">{k}</div>
+      <div className="tabular mt-1 truncate text-[14px] font-extrabold sm:text-[17px]">{v}</div>
     </>
   );
-  return href ? <a href={href} target="_blank" rel="noreferrer" className="card card-hover block p-4">{inner}</a> : <div className="card p-4">{inner}</div>;
+  return href ? <a href={href} target="_blank" rel="noreferrer" className="card card-hover block min-w-0 p-3 sm:p-4">{inner}</a> : <div className="card min-w-0 p-3 sm:p-4">{inner}</div>;
 }

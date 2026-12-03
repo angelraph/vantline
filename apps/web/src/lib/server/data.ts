@@ -127,7 +127,7 @@ async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
         ? pregameHomeProb(sport, homeSpread)
         : homeWinProb({ sport, homeScore, awayScore, secsLeft, homeSpread, final: status === "final" });
       return {
-        gameId: String(e.id), sport, home: h.team.abbreviation, away: a.team.abbreviation,
+        gameId: String(e.id), sport, home: displayAbbr(sport, h.team.abbreviation), away: displayAbbr(sport, a.team.abbreviation),
         homeName: h.team.shortDisplayName ?? h.team.name, awayName: a.team.shortDisplayName ?? a.team.name,
         homeLogo: h.team.logo, awayLogo: a.team.logo, startTs: Math.floor(Date.parse(e.date) / 1000),
         status, period: Number(st.period ?? 0), clock: st.type.shortDetail ?? st.displayClock, clockSecs: Number(st.clock ?? 0),
@@ -269,6 +269,12 @@ export async function listGames(cluster: Cluster, sports: Sport[] = ["nba"], dat
   }
   const order = { live: 0, scheduled: 1, final: 2, cancelled: 3 } as const;
   return games.sort((a, b) => order[a.status] - order[b.status] || a.startTs - b.startTs);
+}
+
+/** "NO" (New Orleans) reads like the NO side of a market, so show a longer code. */
+function displayAbbr(sport: string, abbr: string): string {
+  if (abbr === "NO") return sport === "nfl" ? "NOS" : "NOP";
+  return abbr;
 }
 
 // ---------- history: every on-chain update for a game, with proofs ----------

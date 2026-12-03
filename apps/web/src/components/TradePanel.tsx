@@ -114,6 +114,9 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
   const claim = () => run("Winnings claimed", () => t.client!.send.claimWinnings(market));
 
   const teamColor = side === "home" ? g.homeColor : g.awayColor;
+  // Between the final whistle and settlement the outcome is known: no new buys, cash out only.
+  const settling = g.status === "final" && !state?.resolved;
+  const curTab: Tab = settling ? "sell" : tab;
 
   return (
     <div className="card overflow-hidden">
@@ -137,10 +140,10 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
       ) : (
         <div className="p-5">
           <div className="flex gap-5 border-b border-line text-[14px] font-bold">
-            {(["buy", "sell"] as Tab[]).map((x) => (
-              <button key={x} onClick={() => setTab(x)} className={`relative pb-2.5 capitalize ${tab === x ? "text-text" : "text-muted"}`}>
+            {((settling ? ["sell"] : ["buy", "sell"]) as Tab[]).map((x) => (
+              <button key={x} onClick={() => setTab(x)} className={`relative pb-2.5 capitalize ${curTab === x ? "text-text" : "text-muted"}`}>
                 {x === "sell" ? "Cash out" : "Buy"}
-                {tab === x && <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-brand-grad" />}
+                {curTab === x && <span className="absolute inset-x-0 -bottom-px h-[2px] rounded-full bg-brand-grad" />}
               </button>
             ))}
           </div>
@@ -164,7 +167,12 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
             })}
           </div>
 
-          {tab === "buy" ? (
+          {settling && (
+            <p className="mt-3 rounded-lg bg-panel-2 px-3 py-2 text-[12px] leading-relaxed text-muted">
+              Final score is in. The market settles after the 30-minute correction window; until then you can cash out at the pool price, or wait and claim $1 per winning share.
+            </p>
+          )}
+          {curTab === "buy" ? (
             <>
               <div className="mt-4 flex items-end justify-between">
                 <span className="text-[13px] font-semibold text-muted">Amount</span>

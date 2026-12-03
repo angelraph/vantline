@@ -13,8 +13,12 @@ function usePoll<T>(url: string | null, ms: number): { data: T | null; error: st
     if (!url) return;
     let stop = false;
     setData(null);
+    let first = true;
     const run = async () => {
-      if (document.hidden) return;
+      // Skip background polls, but always make the first request so a page opened in a
+      // background tab has data when it is shown.
+      if (document.hidden && !first) return;
+      first = false;
       try {
         const r = await fetch(url, { cache: "no-store" });
         const j = await r.json();
@@ -28,9 +32,12 @@ function usePoll<T>(url: string | null, ms: number): { data: T | null; error: st
     };
     run();
     const t = setInterval(run, ms);
+    const onVisible = () => { if (!document.hidden) run(); };
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       stop = true;
       clearInterval(t);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [url, ms, nonce]);
   return { data, error, reload: () => setNonce((n) => n + 1) };
