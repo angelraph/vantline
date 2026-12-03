@@ -1,0 +1,118 @@
+<p align="center">
+  <img src="brand/vantline-logo.png" alt="Vantline" width="320" />
+</p>
+
+<h3 align="center">Live markets on every game, on Solana.</h3>
+
+<p align="center">
+  The price moves with every score. Cash out any second. Every score is verified by two feeds and written on-chain.
+</p>
+
+---
+
+## What it is
+
+Vantline runs an in-play market for every NBA and NFL game. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds and, on every verified score, sends **one Solana transaction** that:
+
+1. writes the score to the open **ScoreFeed** program,
+2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
+3. logs how much value that rebalance kept for liquidity providers in a memo.
+
+That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here there is no stale price to trade, and the amount recaptured is auditable from chain.
+
+## Repo layout
+
+```
+apps/web/            Next.js app: markets, live scores, game pages, bets, stats, docs, Blinks, embed widget
+programs/scorefeed/  Anchor program: per-game score accounts, sequence checks, two-source finals, challenge window
+keeper/              Node service: ESPN + CBS feeds, consensus, fair price, score + shield transactions, settlement
+packages/model/      Fair-price model (win probability from score, clock and pregame line), tested against the pm-AMM math
+packages/config/     Devnet / mainnet configuration and the ScoreFeed IDL
+scripts/             Build and deploy helpers for the program (WSL)
+brand/               Logo files
+```
+
+## Deployed
+
+| | Devnet |
+|---|---|
+| ScoreFeed program | `5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3` |
+| pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
+| Test USDC mint | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
+
+The pm-AMM program has the same id on mainnet, where markets use real USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). The app has a Devnet / Mainnet switch in the header.
+
+## The model
+
+For a game with a fraction `f` of regulation left, a current home margin `m` and a pregame home spread `s`:
+
+```
+P(home wins) = Φ( (m − s·f) / (σ·√f) )
+```
+
+`σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
+
+## ScoreFeed
+
+- `init_feed(quorum, final_quorum)`: one feed per keeper authority.
+- `init_game`: one account per game, PDA `["game", feed, game_id]`.
+- `post_update`: sequence must be exactly `last + 1`, the period can't go backwards, and the update needs the live quorum.
+- `finalize`: needs the final quorum (two sources) and a non-tied score. Opens a 30-minute challenge window.
+- `correct_final`: official corrections, only inside the window.
+- `set_market`: links the pm-AMM market that settles on this game.
+
+Events: `GameCreated`, `ScoreUpdated`, `GameFinal`. The sources bitmap is 1 = ESPN, 2 = CBS Sports.
+
+## Run it locally
+
+Requirements: Node 20+, pnpm.
+
+```bash
+pnpm install
+pnpm test                 # model + feed parser tests
+pnpm web                  # http://localhost:3000
+```
+
+The keeper (devnet):
+
+```bash
+cd keeper
+npx tsx src/main.ts --cluster devnet          # live
+npx tsx src/main.ts --cluster devnet --dry    # read feeds, print what it would send
+```
+
+The keeper key is read from `keys/keeper-devnet.json` (created if missing). On devnet it tops itself up from the pm-AMM faucet. Mainnet is refused unless `MAINNET_KEEPER=1` is set.
+
+### Environment
+
+| Variable | Used by | Purpose |
+|---|---|---|
+| `NEXT_PUBLIC_DEVNET_RPC` / `DEVNET_RPC` | web, keeper | Devnet RPC. The public endpoint rate-limits; a free Helius or Triton key helps a lot. |
+| `NEXT_PUBLIC_MAINNET_RPC` / `MAINNET_RPC` | web, keeper | Mainnet RPC |
+| `NEXT_PUBLIC_MAINNET_KEEPER_PUBKEY` | web | Finds mainnet markets opened by the keeper |
+| `SCOREFEED_AUTHORITY` | web | Feed authority whose game accounts are read (defaults to the devnet keeper) |
+| `SPORTS` | keeper | `nba`, `nfl` or `nba,nfl` |
+| `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
+
+### Building the program
+
+Devnet only accepts SBPFv3 deployments, so the program is built with the Agave 4.x toolchain:
+
+```bash
+wsl -d Ubuntu-24.04 --cd /path/to/repo -- bash scripts/build-program.sh
+wsl -d Ubuntu-24.04 --cd /path/to/repo -- bash scripts/deploy-devnet.sh
+```
+
+## Embeds and Blinks
+
+- Widget: `<iframe src="https://vantline.vercel.app/embed/<game-id>" width="380" height="250">`
+- Blink: `GET /api/actions/game/<game-id>`, with `/actions.json` at the root.
+- JSON: `/api/games`, `/api/game/<id>`, `/api/scores?date=YYYYMMDD`, `/api/stats`.
+
+## Trust model
+
+The keeper is run by Vantline today. It can post scores, but the program stops it from posting out of order, posting a final that both sources don't agree on, or changing a final after the challenge window. Everything it does is public. More sources, multiple keepers and a public dispute flow are next.
+
+## License
+
+MIT
