@@ -9,6 +9,6 @@ test-ledger/
 .env.local
 .vercel/
 keys/
-data/
+/data/
 *.log
 .vercel

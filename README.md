@@ -52,6 +52,16 @@ P(home wins) = Φ( (m − s·f) / (σ·√f) )
 
 `σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
 
+## Replay: shield on vs. off
+
+`keeper/src/replay.ts` takes the score updates the keeper actually posted and runs each game through the pm-AMM twice. With the shield off, the pool keeps the old price after a score and a sniper makes the most profitable USDC trade against it, paying the 2% fee. With it on, the score transaction moves the pool to fair value first. Feed gaps of more than three minutes of game clock are skipped.
+
+On the 11 NBA games of 2 Dec 2026 ($100 of liquidity each), snipers would have taken about $833 from LPs with the shield off; with it on, about $1,158 is kept. The live shield captured $512 on the same night, limited by keeper inventory. Results are on the stats page.
+
+```bash
+cd keeper && npx tsx src/replay.ts
+```
+
 ## ScoreFeed
 
 - `init_feed(quorum, final_quorum)`: one feed per keeper authority.

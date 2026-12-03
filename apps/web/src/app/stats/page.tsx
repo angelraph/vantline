@@ -4,6 +4,7 @@ import { useStats } from "@/lib/useGames";
 import { useCluster } from "@/lib/cluster";
 import { getClusterConfig } from "@vantline/config";
 import { CountUp } from "@/components/ui";
+import { ReplayReport } from "@/components/ReplayReport";
 import { ago, usd } from "@/lib/format";
 
 export default function Stats() {
@@ -23,7 +24,7 @@ export default function Stats() {
     <div className="mx-auto max-w-7xl px-4 pb-10 pt-6 sm:px-6">
       <p className="text-[12px] font-bold uppercase tracking-[0.18em] text-brand">{cfg.label}</p>
       <h1 className="mt-1 font-display text-3xl font-bold italic tracking-tight sm:text-4xl">On-chain stats</h1>
-      <p className="mt-2 max-w-2xl text-[15px] text-muted">Nothing on this page comes from a database. Every number is read from Solana and can be checked on the explorer.</p>
+      <p className="mt-2 max-w-2xl text-[15px] text-muted">The live numbers are read straight from Solana and can be checked on the explorer. The replay below is a simulation run on the same recorded games.</p>
       {cfg.realMoney && <p className="mt-3 text-[13px] text-warn">Score proofs are read from the devnet ScoreFeed program until a mainnet feed is deployed.</p>}
 
       {error && <div className="mt-6 rounded-xl border border-down/30 bg-down/5 p-4 text-[13px] text-down">Couldn&apos;t load stats: {error}</div>}
@@ -41,6 +42,8 @@ export default function Stats() {
           <div className="mt-1 text-[11px] text-dim">Open on explorer ↗</div>
         </a>
       </div>
+
+      <ReplayReport />
 
       <h2 className="mt-12 text-[18px] font-bold">Latest on-chain activity</h2>
       <div className="card mt-4 divide-y divide-line overflow-hidden">

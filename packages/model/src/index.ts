@@ -217,3 +217,4 @@ export function planRebalanceFromPrice(p0: number, lEff: number, target: number,
 export function lEffAt(lZero: number, endTs: number, nowTs: number): number {
   return lZero * Math.sqrt(Math.max(endTs - nowTs, 0));
 }
+export * from "./replay";
