@@ -1,0 +1,13 @@
+node_modules/
+dist/
+.next/
+target/
+.anchor/
+test-ledger/
+*.keypair.json
+.env
+.env.local
+.vercel/
+keys/
+data/
+*.log

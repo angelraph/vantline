@@ -1,0 +1,891 @@
+{
+  "address": "5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3",
+  "metadata": {
+    "name": "scorefeed",
+    "version": "0.1.0",
+    "spec": "0.1.0",
+    "description": "Vantline ScoreFeed: verified live sports scores on Solana"
+  },
+  "instructions": [
+    {
+      "name": "cancel",
+      "docs": [
+        "Postponed / cancelled game."
+      ],
+      "discriminator": [
+        232,
+        219,
+        223,
+        41,
+        219,
+        236,
+        220,
+        190
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "relations": [
+            "game"
+          ]
+        },
+        {
+          "name": "game",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": []
+    },
+    {
+      "name": "correct_final",
+      "docs": [
+        "Correct a final score inside the challenge window (e.g. a stat correction)."
+      ],
+      "discriminator": [
+        45,
+        17,
+        113,
+        23,
+        220,
+        144,
+        155,
+        252
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "relations": [
+            "game"
+          ]
+        },
+        {
+          "name": "game",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "FinalArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "finalize",
+      "docs": [
+        "Mark the game final. Opens the challenge window; settlement is valid after it."
+      ],
+      "discriminator": [
+        171,
+        61,
+        218,
+        56,
+        127,
+        115,
+        12,
+        217
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "relations": [
+            "game"
+          ]
+        },
+        {
+          "name": "game",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "FinalArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "init_feed",
+      "docs": [
+        "Create the feed config.",
+        "`quorum`: min agreeing sources for a live update (1 = fastest source may reprice).",
+        "`final_quorum`: min agreeing sources for the final score that settles markets."
+      ],
+      "discriminator": [
+        203,
+        50,
+        143,
+        146,
+        170,
+        34,
+        46,
+        93
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  102,
+                  101,
+                  101,
+                  100
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "authority"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "quorum",
+          "type": "u8"
+        },
+        {
+          "name": "final_quorum",
+          "type": "u8"
+        }
+      ]
+    },
+    {
+      "name": "init_game",
+      "docs": [
+        "Register a game. `game_id` is the provider event id (e.g. the ESPN event id)."
+      ],
+      "discriminator": [
+        251,
+        46,
+        12,
+        208,
+        184,
+        148,
+        157,
+        73
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true
+        },
+        {
+          "name": "game",
+          "writable": true,
+          "pda": {
+            "seeds": [
+              {
+                "kind": "const",
+                "value": [
+                  103,
+                  97,
+                  109,
+                  101
+                ]
+              },
+              {
+                "kind": "account",
+                "path": "feed"
+              },
+              {
+                "kind": "arg",
+                "path": "args.game_id"
+              }
+            ]
+          }
+        },
+        {
+          "name": "authority",
+          "writable": true,
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        },
+        {
+          "name": "system_program",
+          "address": "11111111111111111111111111111111"
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "InitGameArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "post_update",
+      "docs": [
+        "Post a verified score. `seq` must be exactly last + 1."
+      ],
+      "discriminator": [
+        133,
+        95,
+        207,
+        175,
+        11,
+        79,
+        118,
+        44
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "relations": [
+            "game"
+          ]
+        },
+        {
+          "name": "game",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "args",
+          "type": {
+            "defined": {
+              "name": "ScoreArgs"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "name": "set_market",
+      "docs": [
+        "Link the pm-AMM market that settles on this game."
+      ],
+      "discriminator": [
+        24,
+        133,
+        119,
+        187,
+        28,
+        115,
+        163,
+        81
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true,
+          "relations": [
+            "game"
+          ]
+        },
+        {
+          "name": "game",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "market",
+          "type": "pubkey"
+        }
+      ]
+    },
+    {
+      "name": "set_quorum",
+      "discriminator": [
+        122,
+        137,
+        22,
+        36,
+        212,
+        64,
+        130,
+        122
+      ],
+      "accounts": [
+        {
+          "name": "feed",
+          "writable": true
+        },
+        {
+          "name": "authority",
+          "signer": true,
+          "relations": [
+            "feed"
+          ]
+        }
+      ],
+      "args": [
+        {
+          "name": "quorum",
+          "type": "u8"
+        },
+        {
+          "name": "final_quorum",
+          "type": "u8"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "name": "Feed",
+      "discriminator": [
+        69,
+        191,
+        16,
+        227,
+        132,
+        187,
+        84,
+        227
+      ]
+    },
+    {
+      "name": "Game",
+      "discriminator": [
+        27,
+        90,
+        166,
+        125,
+        74,
+        100,
+        121,
+        18
+      ]
+    }
+  ],
+  "events": [
+    {
+      "name": "GameCreated",
+      "discriminator": [
+        218,
+        25,
+        150,
+        94,
+        177,
+        112,
+        96,
+        2
+      ]
+    },
+    {
+      "name": "GameFinal",
+      "discriminator": [
+        0,
+        92,
+        177,
+        158,
+        94,
+        28,
+        150,
+        88
+      ]
+    },
+    {
+      "name": "ScoreUpdated",
+      "discriminator": [
+        175,
+        144,
+        206,
+        62,
+        108,
+        213,
+        230,
+        183
+      ]
+    }
+  ],
+  "errors": [
+    {
+      "code": 6000,
+      "name": "BadQuorum",
+      "msg": "Quorum must be between 1 and 8"
+    },
+    {
+      "code": 6001,
+      "name": "BadSequence",
+      "msg": "Sequence must be exactly last + 1"
+    },
+    {
+      "code": 6002,
+      "name": "NoQuorum",
+      "msg": "Not enough agreeing sources"
+    },
+    {
+      "code": 6003,
+      "name": "GameClosed",
+      "msg": "Game is final or cancelled"
+    },
+    {
+      "code": 6004,
+      "name": "BadStatus",
+      "msg": "Invalid status for this instruction"
+    },
+    {
+      "code": 6005,
+      "name": "BadPeriod",
+      "msg": "Period cannot go backwards"
+    },
+    {
+      "code": 6006,
+      "name": "BadPrice",
+      "msg": "Price must be <= 10000 bps"
+    },
+    {
+      "code": 6007,
+      "name": "TiedFinal",
+      "msg": "A final score cannot be tied"
+    },
+    {
+      "code": 6008,
+      "name": "NotFinal",
+      "msg": "Game is not final"
+    },
+    {
+      "code": 6009,
+      "name": "WindowClosed",
+      "msg": "Challenge window has closed"
+    },
+    {
+      "code": 6010,
+      "name": "Overflow",
+      "msg": "Arithmetic overflow"
+    }
+  ],
+  "types": [
+    {
+      "name": "Feed",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "authority",
+            "type": "pubkey"
+          },
+          {
+            "name": "quorum",
+            "type": "u8"
+          },
+          {
+            "name": "final_quorum",
+            "type": "u8"
+          },
+          {
+            "name": "games",
+            "type": "u64"
+          },
+          {
+            "name": "updates",
+            "type": "u64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "FinalArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "u32"
+          },
+          {
+            "name": "home_score",
+            "type": "u16"
+          },
+          {
+            "name": "away_score",
+            "type": "u16"
+          },
+          {
+            "name": "sources",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "Game",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "feed",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_id",
+            "type": "u64"
+          },
+          {
+            "name": "sport",
+            "docs": [
+              "0 = NBA, 1 = NFL"
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "home",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "away",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "home_spread_x10",
+            "docs": [
+              "Pregame home line x10 (sportsbook convention: -35 = home favoured by 3.5)."
+            ],
+            "type": "i16"
+          },
+          {
+            "name": "market",
+            "type": "pubkey"
+          },
+          {
+            "name": "seq",
+            "type": "u32"
+          },
+          {
+            "name": "status",
+            "type": "u8"
+          },
+          {
+            "name": "period",
+            "type": "u8"
+          },
+          {
+            "name": "clock_ms",
+            "type": "u32"
+          },
+          {
+            "name": "home_score",
+            "type": "u16"
+          },
+          {
+            "name": "away_score",
+            "type": "u16"
+          },
+          {
+            "name": "fair_bps",
+            "docs": [
+              "Fair home-win probability at this update, bps."
+            ],
+            "type": "u16"
+          },
+          {
+            "name": "sources",
+            "docs": [
+              "Bitmap of sources that agreed on this update."
+            ],
+            "type": "u8"
+          },
+          {
+            "name": "updated_ts",
+            "type": "i64"
+          },
+          {
+            "name": "final_ts",
+            "type": "i64"
+          },
+          {
+            "name": "bump",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GameCreated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "game",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_id",
+            "type": "u64"
+          },
+          {
+            "name": "sport",
+            "type": "u8"
+          },
+          {
+            "name": "home",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "away",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "GameFinal",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "game",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_id",
+            "type": "u64"
+          },
+          {
+            "name": "seq",
+            "type": "u32"
+          },
+          {
+            "name": "home_score",
+            "type": "u16"
+          },
+          {
+            "name": "away_score",
+            "type": "u16"
+          },
+          {
+            "name": "home_won",
+            "type": "bool"
+          },
+          {
+            "name": "settles_at",
+            "type": "i64"
+          }
+        ]
+      }
+    },
+    {
+      "name": "InitGameArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "game_id",
+            "type": "u64"
+          },
+          {
+            "name": "sport",
+            "type": "u8"
+          },
+          {
+            "name": "home",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "away",
+            "type": {
+              "array": [
+                "u8",
+                4
+              ]
+            }
+          },
+          {
+            "name": "start_ts",
+            "type": "i64"
+          },
+          {
+            "name": "home_spread_x10",
+            "type": "i16"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ScoreArgs",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "seq",
+            "type": "u32"
+          },
+          {
+            "name": "status",
+            "type": "u8"
+          },
+          {
+            "name": "period",
+            "type": "u8"
+          },
+          {
+            "name": "clock_ms",
+            "type": "u32"
+          },
+          {
+            "name": "home_score",
+            "type": "u16"
+          },
+          {
+            "name": "away_score",
+            "type": "u16"
+          },
+          {
+            "name": "fair_bps",
+            "type": "u16"
+          },
+          {
+            "name": "sources",
+            "type": "u8"
+          }
+        ]
+      }
+    },
+    {
+      "name": "ScoreUpdated",
+      "type": {
+        "kind": "struct",
+        "fields": [
+          {
+            "name": "game",
+            "type": "pubkey"
+          },
+          {
+            "name": "game_id",
+            "type": "u64"
+          },
+          {
+            "name": "seq",
+            "type": "u32"
+          },
+          {
+            "name": "period",
+            "type": "u8"
+          },
+          {
+            "name": "clock_ms",
+            "type": "u32"
+          },
+          {
+            "name": "home_score",
+            "type": "u16"
+          },
+          {
+            "name": "away_score",
+            "type": "u16"
+          },
+          {
+            "name": "fair_bps",
+            "type": "u16"
+          },
+          {
+            "name": "sources",
+            "type": "u8"
+          },
+          {
+            "name": "ts",
+            "type": "i64"
+          }
+        ]
+      }
+    }
+  ]
+}

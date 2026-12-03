@@ -1,0 +1,10 @@
+{
+  "name": "vantline",
+  "private": true,
+  "packageManager": "pnpm@11.20.0",
+  "scripts": {
+    "test": "pnpm -r test",
+    "keeper": "pnpm --filter @vantline/keeper start",
+    "web": "pnpm --filter @vantline/web dev"
+  }
+}
