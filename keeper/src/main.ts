@@ -9,7 +9,7 @@
  *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba)
  *      Mainnet only: MAINNET_GAMES (required), MAX_MARKETS (1), MIN_SOL (0.005)
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
 import { getClusterConfig, type Cluster } from "@vantline/config";
@@ -61,6 +61,28 @@ function keeperKey(): Keypair {
   return loadKeypair(path);
 }
 
+/**
+ * Two keepers on one wallet fight over sequence numbers. The running one refreshes this file every
+ * loop; a file that is stale, or whose process is gone, is taken over.
+ */
+const LOCK = join(ROOT, "data", `keeper-${cluster}.lock`);
+function takeLock(): boolean {
+  mkdirSync(join(ROOT, "data"), { recursive: true });
+  if (existsSync(LOCK) && Date.now() - statSync(LOCK).mtimeMs < 60_000) {
+    const pid = Number(readFileSync(LOCK, "utf8"));
+    try {
+      if (pid && pid !== process.pid) {
+        process.kill(pid, 0);
+        return false;
+      }
+    } catch {
+      // that process is gone
+    }
+  }
+  writeFileSync(LOCK, String(process.pid));
+  return true;
+}
+
 async function fundDevnet(chain: Chain) {
   const bal = await chain.outcomeBalances(chain.pm.marketPda(0)).catch(() => ({ usdc: 0 }));
   const sol = await chain.connection.getBalance(chain.keeper.publicKey);
@@ -69,6 +91,7 @@ async function fundDevnet(chain: Chain) {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ wallet: chain.keeper.publicKey.toBase58() }),
+      signal: AbortSignal.timeout(20_000),
     });
     log(`faucet ${r.status}`, (await r.json().catch(() => ({}))) as any);
   }
@@ -83,12 +106,16 @@ async function main() {
     log("mainnet needs MAINNET_GAMES (comma-separated ESPN game ids or AWAY@HOME), so the keeper only opens markets you chose.");
     process.exit(1);
   }
+  if (!dryRun && !takeLock()) {
+    log("another keeper is already running on this cluster");
+    process.exit(1);
+  }
   const keeper = keeperKey();
   const chain = new Chain(cfg, keeper, { scoreFeedOnThisCluster: cfg.scoreFeedCluster === cluster });
   log(`vantline keeper on ${cfg.label} as ${keeper.publicKey.toBase58()}${dryRun ? " (dry run)" : ""}`);
 
   if (!dryRun) {
-    if (cfg.faucet) await fundDevnet(chain);
+    if (cfg.faucet) await fundDevnet(chain).catch((e) => log(`faucet: ${firstLine(e)}`));
     if (chain.feedProgram) log(`scorefeed feed ${(await chain.ensureFeed(1, 2)).toBase58()}`);
   }
 
@@ -104,37 +131,50 @@ async function main() {
     // but a pm-AMM's liquidity thins with the square root of time left).
     leadSecsBySport: cluster === "devnet" ? { nfl: 26 * 3600 } : undefined,
     marketSecsAfterStart: Math.round(3.25 * 3600),
+    // NFL games often run past 3h15; the pool must stay open (and shielded) to the end.
+    marketSecsBySport: { nfl: 4 * 3600 },
     challengeSecs: 30 * 60,
     dryRun,
     log,
   });
 
+  // CBS is slower and fails more often than ESPN, so it runs on its own schedule.
+  let cbsBusy = false;
   let lastCbs = 0;
+  const pollCbs = async () => {
+    if (cbsBusy || Date.now() - lastCbs < 12_000) return;
+    cbsBusy = true;
+    await Promise.all(sports.map((s) => fetchCbs(s).then((g) => book.ingest(g)).catch((e) => log(`cbs ${s} failed: ${firstLine(e)}`))));
+    lastCbs = Date.now();
+    cbsBusy = false;
+  };
+  // Both scoreboards move on to the next day, so unsettled older games are fetched by date.
+  let lastCatchUp = 0;
+  const catchUp = async () => {
+    if (Date.now() - lastCatchUp < 60_000) return;
+    lastCatchUp = Date.now();
+    for (const { sport, ymd } of engine.missingDates()) {
+      for (const get of [fetchEspn, fetchCbs]) {
+        await get(sport, ymd).then((g) => book.ingest(g)).catch((e) => log(`${get === fetchEspn ? "espn" : "cbs"} ${sport} ${ymd} failed: ${firstLine(e)}`));
+      }
+    }
+  };
+
   let lastFaucet = Date.now();
   // eslint-disable-next-line no-constant-condition
   while (true) {
     const started = Date.now();
-    for (const sport of sports) {
-      try {
-        book.ingest(await fetchEspn(sport));
-      } catch (e: any) {
-        log(`espn ${sport} failed: ${e.message}`);
-      }
-      if (Date.now() - lastCbs > 12_000) {
-        try {
-          book.ingest(await fetchCbs(sport));
-        } catch (e: any) {
-          log(`cbs ${sport} failed: ${e.message}`);
-        }
-      }
-    }
-    if (Date.now() - lastCbs > 12_000) lastCbs = Date.now();
-    await engine.tick();
+    if (!dryRun) writeFileSync(LOCK, String(process.pid));
+    void pollCbs();
+    await Promise.all(sports.map((s) => fetchEspn(s).then((g) => book.ingest(g)).catch((e) => log(`espn ${s} failed: ${firstLine(e)}`))));
+    void catchUp();
+    // Not awaited: a slow transaction for one game must not delay the next look at the others.
+    void engine.tick().catch((e) => log(`tick: ${firstLine(e)}`));
     if (cfg.faucet && !dryRun && Date.now() - lastFaucet > 15 * 60_000) {
       lastFaucet = Date.now();
-      await fundDevnet(chain).catch(() => {});
+      void fundDevnet(chain).catch(() => {});
     }
-    await new Promise((r) => setTimeout(r, Math.max(0, 4000 - (Date.now() - started))));
+    await new Promise((r) => setTimeout(r, Math.max(500, 4000 - (Date.now() - started))));
   }
 }
 

@@ -68,7 +68,10 @@ export class ConsensusBook {
       const c = obs[0];
       return { key, fast: c, sources: SOURCE_BIT[c.source], agreeing: [c.source], final: null, finalConflict: false };
     }
-    const fast = live.reduce((best, g) => (progress(g) > progress(best) ? g : best));
+    // A started game without a readable period (a delay, or a status we can't parse) would price as
+    // if the whole game were left, so it only counts towards agreement.
+    const usable = live.filter((g) => !(g.status === "live" && g.period <= 0));
+    const fast = (usable.length ? usable : live).reduce((best, g) => (progress(g) > progress(best) ? g : best));
     const agreeing = live.filter((g) => g.homeScore === fast.homeScore && g.awayScore === fast.awayScore).map((g) => g.source);
     const sources = agreeing.reduce((b, s) => b | SOURCE_BIT[s], 0);
     return { key, fast, sources, agreeing, final, finalConflict };

@@ -1,5 +1,5 @@
 import { ImageResponse } from "next/og";
-import { listGames } from "@/lib/server/data";
+import { findGame } from "@/lib/server/data";
 import type { Cluster } from "@vantline/config";
 
 export const runtime = "nodejs";
@@ -7,7 +7,7 @@ export const runtime = "nodejs";
 export async function GET(req: Request, { params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   const cluster = (new URL(req.url).searchParams.get("cluster") === "mainnet" ? "mainnet" : "devnet") as Cluster;
-  const g = (await listGames(cluster, ["nba", "nfl"]).catch(() => [])).find((x) => x.gameId === id);
+  const g = await findGame(cluster, id).catch(() => null);
   const p = g ? (g.market && !g.market.resolved ? g.market.priceBps : g.fairBps) : 5000;
   const live = g?.status === "live";
   return new ImageResponse(

@@ -1,5 +1,5 @@
 import type { Sport } from "@vantline/model";
-import { canonTeam, gameKey, type FeedGame, type GameStatus } from "./types";
+import { FEED_TIMEOUT_MS, canonTeam, gameKey, type FeedGame, type GameStatus } from "./types";
 
 const PATHS: Record<Sport, string> = {
   nba: "basketball/nba",
@@ -67,7 +67,10 @@ export function parseEspn(sport: Sport, json: any, seenAt = Date.now()): FeedGam
 }
 
 export async function fetchEspn(sport: Sport, yyyymmdd?: string): Promise<FeedGame[]> {
-  const r = await fetch(espnUrl(sport, yyyymmdd), { headers: { "cache-control": "no-cache" } });
+  const r = await fetch(espnUrl(sport, yyyymmdd), {
+    headers: { "cache-control": "no-cache" },
+    signal: AbortSignal.timeout(FEED_TIMEOUT_MS),
+  });
   if (!r.ok) throw new Error(`espn ${r.status}`);
   return parseEspn(sport, await r.json());
 }

@@ -83,7 +83,11 @@ export async function getBalances(connection: Connection, owner: PublicKey): Pro
     connection
       .getTokenAccountBalance(ata)
       .then((b) => Number(b.value.uiAmount ?? 0))
-      .catch(() => 0), // no token account yet
+      .catch((e) => {
+        // No token account yet means zero. Anything else (a rate limit) must not look like an empty wallet.
+        if (/could not find account/i.test(String(e?.message ?? e))) return 0;
+        throw e;
+      }),
   ]);
   return { sol: lamports / LAMPORTS_PER_SOL, usdc };
 }
@@ -126,7 +130,20 @@ export async function ensureFunded(connection: Connection, owner: PublicKey) {
   const before = await getBalances(connection, owner);
   if (before.sol >= LOW.sol && before.usdc >= LOW.usdc) return { balances: before, fund: null };
   const fund = await fundBurner(connection, owner);
-  return { balances: fund.funded ? await getBalances(connection, owner) : before, fund };
+  let balances = fund.funded ? await getBalances(connection, owner) : before;
+  // The faucet sometimes has USDC but no SOL to give. Without SOL for fees the wallet can't trade.
+  if (balances.sol === 0 && balances.usdc > 0 && (await sponsorFees(owner))) balances = await getBalances(connection, owner);
+  return { balances, fund };
+}
+
+/** Ask the app's devnet fee sponsor for a little SOL (see api/fees). True if it arrived. */
+async function sponsorFees(owner: PublicKey): Promise<boolean> {
+  try {
+    const r = await fetch("/api/fees", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet: owner.toBase58() }) });
+    return r.ok;
+  } catch {
+    return false;
+  }
 }
 
 // ---- signing client -------------------------------------------------------

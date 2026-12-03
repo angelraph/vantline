@@ -32,6 +32,7 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   const [balances, setBalances] = useState<Balances | null>(null);
   const [status, setStatus] = useState<BurnerStatus>("loading");
   const [error, setError] = useState<string | null>(null);
+  const [tries, setTries] = useState(0);
 
   // localStorage only exists in the browser: create/load after mount (SSR-safe).
   useEffect(() => setKeypair(loadOrCreateBurner(storageKey)), [storageKey]);
@@ -45,27 +46,46 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
   useEffect(() => {
     if (!keypair) return;
     let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     setStatus("funding");
-    ensureFunded(connection, keypair.publicKey).then(({ balances, fund }) => {
-      if (cancelled) return;
-      setBalances(balances);
-      const empty = balances.sol === 0 || balances.usdc === 0;
-      if (fund && !fund.funded && empty) {
-        setError(fund.reason);
-        setStatus("error");
-      } else {
-        setError(null);
-        setStatus("ready");
-      }
-    });
+    const attempt = (n: number) =>
+      ensureFunded(connection, keypair.publicKey)
+        .then(({ balances, fund }) => {
+          if (cancelled) return;
+          setBalances(balances);
+          const noSol = balances.sol === 0;
+          if (fund && (noSol || balances.usdc === 0)) {
+            setError(noSol ? "the devnet faucets have no SOL for fees right now" : fund.funded ? "the test USDC has not arrived yet" : fund.reason);
+            setStatus("error");
+            timer = setTimeout(() => attempt(n + 1), Math.min(120_000, 30_000 * n));
+          } else {
+            setError(null);
+            setStatus("ready");
+          }
+        })
+        .catch(() => {
+          // The RPC refused to answer (usually a rate limit): try again instead of hanging on "funding".
+          if (cancelled) return;
+          setError("Solana devnet is busy, retrying");
+          setStatus("error");
+          timer = setTimeout(() => attempt(n + 1), Math.min(60_000, 5000 * n));
+        });
+    attempt(1);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [connection, keypair]);
+  }, [connection, keypair, tries]);
+
+  /** Ask the faucets again now. */
+  const retry = useCallback(() => setTries((n) => n + 1), []);
 
   /** Re-read balances (call after a trade). */
   const refresh = useCallback(async () => {
-    if (keypair) setBalances(await getBalances(connection, keypair.publicKey));
+    if (!keypair) return;
+    // Keep the last known balances if the RPC is busy.
+    const b = await getBalances(connection, keypair.publicKey).catch(() => null);
+    if (b) setBalances(b);
   }, [connection, keypair]);
 
   // Keypair.publicKey is a getter that returns a NEW PublicKey on every access:
@@ -81,6 +101,7 @@ export function useBurnerWallet(opts: { storageKey?: string; rpc?: string } = {}
     status,
     error,
     refresh,
+    retry,
     /** Base58 secret, e.g. for a "copy my wallet" button. */
     exportKey: () => exportBurner(storageKey),
     /** Switch to an exported wallet (e.g. the same user on another device). */

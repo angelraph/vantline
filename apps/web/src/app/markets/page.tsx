@@ -111,7 +111,7 @@ export default function Markets() {
           {data && list.length === 0 && (
             <div className="card p-10 text-center">
               <p className="font-semibold">Nothing here right now.</p>
-              <p className="mt-1 text-[14px] text-muted">Markets open 90 minutes before each tip-off. Try another filter or check the scoreboard.</p>
+              <p className="mt-1 text-[14px] text-muted">Markets open 90 minutes before each NBA tip-off and about a day before NFL kickoffs. Try another filter or check the scoreboard.</p>
             </div>
           )}
         </div>

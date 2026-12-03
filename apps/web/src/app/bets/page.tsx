@@ -4,10 +4,10 @@ import { useEffect, useState } from "react";
 import { PublicKey } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
-import { useGames } from "@/lib/useGames";
+import { useRecentGames } from "@/lib/useGames";
 import { useTrader } from "@/lib/trading";
 import { useCluster } from "@/lib/cluster";
-import { marketState, quoteSwap } from "@/lib/pm-amm-helpers";
+import { fetchMarkets, marketState, quoteSwap } from "@/lib/pm-amm-helpers";
 import type { GameView } from "@/lib/types";
 import { LiveBadge, TeamBadge, statusText } from "@/components/ui";
 import { short, usd } from "@/lib/format";
@@ -18,22 +18,26 @@ export default function Bets() {
   const t = useTrader();
   const { cfg } = useCluster();
   const { setVisible } = useWalletModal();
-  const { data } = useGames();
+  const { data } = useRecentGames();
   const [tab, setTab] = useState<"active" | "settled">("active");
   const [positions, setPositions] = useState<Pos[] | null>(null);
 
   const withMarket = (data?.games ?? []).filter((g) => g.market);
   const key = withMarket.map((g) => g.market!.address).join(",");
 
+  const owner = t.publicKey?.toBase58();
+  useEffect(() => setPositions(null), [owner, cfg.cluster]);
   useEffect(() => {
-    if (!t.publicKey || !key) return setPositions(t.publicKey ? [] : null);
+    if (!t.publicKey || !data) return setPositions(null);
+    if (!key) return setPositions([]);
     let stop = false;
     (async () => {
       const out: Pos[] = [];
       const markets = withMarket.map((g) => new PublicKey(g.market!.address));
       const atas = markets.flatMap((m) => [getAssociatedTokenAddressSync(t.readClient.yesMint(m), t.publicKey!), getAssociatedTokenAddressSync(t.readClient.noMint(m), t.publicKey!)]);
-      const infos = await t.connection.getMultipleParsedAccounts(atas);
-      const accts = await Promise.all(markets.map((m) => t.readClient.fetchMarket(m).catch(() => null)));
+      const infos = { value: [] as Awaited<ReturnType<typeof t.connection.getMultipleParsedAccounts>>["value"] };
+      for (let i = 0; i < atas.length; i += 100) infos.value.push(...(await t.connection.getMultipleParsedAccounts(atas.slice(i, i + 100))).value);
+      const accts = await fetchMarkets(t.readClient, markets);
       withMarket.forEach((g, i) => {
         const m = accts[i];
         const st = m ? marketState(m) : null;
@@ -50,7 +54,7 @@ export default function Bets() {
         }
       });
       if (!stop) setPositions(out);
-    })().catch(() => !stop && setPositions([]));
+    })().catch(() => {}); // RPC busy: keep what is shown, the next poll tries again
     return () => {
       stop = true;
     };

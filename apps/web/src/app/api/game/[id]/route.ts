@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { gameHistory, listGames } from "@/lib/server/data";
+import { findGame, gameHistory } from "@/lib/server/data";
 import type { Cluster } from "@vantline/config";
 
 export const dynamic = "force-dynamic";
@@ -8,8 +8,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
   const { id } = await params;
   const cluster = (new URL(req.url).searchParams.get("cluster") === "mainnet" ? "mainnet" : "devnet") as Cluster;
   try {
-    const games = await listGames(cluster, ["nba", "nfl"]);
-    const game = games.find((g) => g.gameId === id);
+    const game = await findGame(cluster, id);
     if (!game) return NextResponse.json({ error: "game not found" }, { status: 404 });
     const history = game.gamePda ? await gameHistory(cluster, game.gamePda).catch((e) => (console.error("history failed:", e?.message ?? e), [])) : [];
     return NextResponse.json({ cluster, game, history, ts: Date.now() });

@@ -77,3 +77,34 @@ describe("consensus", () => {
     expect(b.get("k", 10_000)).toBeNull();
   });
 });
+
+describe("CBS NFL layout (captured pages)", () => {
+  it("reads every final with its score", () => {
+    const games = parseCbs("nfl", fixture("cbs-nfl-final.html"), 0);
+    expect(games.length).toBe(16);
+    expect(games.every((g) => g.status === "final" && g.homeScore + g.awayScore > 0)).toBe(true);
+    const g = games.find((x) => x.key === "nfl:20261125:GB@LAR")!;
+    expect([g.away, g.awayScore, g.home, g.homeScore]).toEqual(["GB", 13, "LAR", 26]);
+  });
+  it("reads scheduled games and matches ESPN's team codes", () => {
+    const games = parseCbs("nfl", fixture("cbs-nfl-pregame.html"), 0);
+    expect(games.length).toBe(14);
+    expect(games.every((g) => g.status === "scheduled")).toBe(true);
+    const keys = games.map((g) => g.key);
+    expect(keys).toContain("nfl:20261206:JAX@CHI");
+    expect(keys).toContain("nfl:20261206:WSH@TEN");
+  });
+});
+
+describe("delays and unreadable statuses", () => {
+  it("does not treat a delay as a cancellation", () => {
+    expect(parseCbsStatus("Delayed", "ingame").status).toBe("live");
+    expect(parseCbsStatus("Delayed", "pregame").status).toBe("scheduled");
+    expect(parseCbsStatus("Postponed", "pregame").status).toBe("cancelled");
+  });
+  it("never prices from a live observation without a period", () => {
+    const b = new ConsensusBook();
+    b.ingest([obs("espn", { homeScore: 98, awayScore: 99, period: 4, clockSecs: 20 }), obs("cbs", { homeScore: 100, awayScore: 99, period: 0, clockSecs: 0 })]);
+    expect(b.get("k", 1000)!.fast.source).toBe("espn");
+  });
+});

@@ -26,6 +26,9 @@ export interface FeedGame {
   seenAt: number;
 }
 
+/** A feed that never answers must not hold up the loop. */
+export const FEED_TIMEOUT_MS = 8000;
+
 export type SourceId = "espn" | "cbs";
 
 /** Bit per source in the on-chain `sources` bitmap. */
@@ -37,6 +40,7 @@ export const SOURCE_BIT: Record<SourceId, number> = { espn: 1, cbs: 2 };
 const ALIASES: Record<string, string> = {
   NYK: "NY", GSW: "GS", SAS: "SA", NOP: "NO", NOR: "NO", UTA: "UTAH", UTH: "UTAH",
   WAS: "WSH", PHO: "PHX", BRK: "BKN", BKN: "BKN", CHO: "CHA", CHH: "CHA", LA: "LAC",
+  JAC: "JAX", // CBS writes JAC for Jacksonville, ESPN writes JAX
 };
 
 export function canonTeam(abbr: string): string {

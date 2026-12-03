@@ -49,7 +49,11 @@ export class Chain {
   readonly feedPda: PublicKey | null;
 
   constructor(readonly cfg: ClusterConfig, readonly keeper: Keypair, opts: { scoreFeedOnThisCluster: boolean }) {
-    this.connection = new Connection(cfg.rpc, "confirmed");
+    this.connection = new Connection(cfg.rpc, {
+      commitment: "confirmed",
+      // Without a timeout one dead socket (after the machine sleeps, say) blocks a game for minutes.
+      fetch: (url, init) => fetch(url as any, { ...(init as any), signal: AbortSignal.timeout(15_000) }) as any,
+    });
     this.provider = new AnchorProvider(this.connection, new Wallet(keeper), { commitment: "confirmed" });
     this.pm = PmAmmClient.fromProvider(this.provider, new PublicKey(cfg.pmAmmProgram), new PublicKey(cfg.usdcMint));
     if (opts.scoreFeedOnThisCluster) {
@@ -165,5 +169,42 @@ export class Chain {
     const infos = await this.connection.getMultipleParsedAccounts(accts);
     const amt = (i: number) => Number((infos.value[i]?.data as any)?.parsed?.info?.tokenAmount?.amount ?? 0);
     return { yes: amt(0), no: amt(1), usdc: amt(2) };
+  }
+
+  async usdcBalance(): Promise<number> {
+    const ata = getAssociatedTokenAddressSync(new PublicKey(this.cfg.usdcMint), this.keeper.publicKey);
+    const info = await this.connection.getParsedAccountInfo(ata);
+    return Number((info.value?.data as any)?.parsed?.info?.tokenAmount?.amount ?? 0);
+  }
+
+  /** An unresolved market this keeper already created under `name`, if any. */
+  async findOwnMarket(name: string): Promise<{ market: string; endTs: number } | null> {
+    const all = await (this.pm.program.account as any).market.all([{ memcmp: { offset: 8, bytes: this.keeper.publicKey.toBase58() } }]);
+    const hit = all.find((x: any) => !x.account.resolved && Buffer.from(x.account.name).toString("utf8").replace(/\0+$/, "") === name);
+    return hit ? { market: hit.publicKey.toBase58(), endTs: Number(hit.account.endTs) } : null;
+  }
+
+  /**
+   * Collect everything the keeper is owed from a resolved market. withdrawLiquidity is rejected
+   * once a market is resolved, so the LP side comes out as residual YES/NO tokens, which
+   * claimWinnings then burns for USDC along with the shield inventory. Safe to repeat.
+   */
+  async recoverSettled(market: PublicKey): Promise<{ residualsSig?: string; claimSig?: string; errors: string[] }> {
+    const out: { residualsSig?: string; claimSig?: string; errors: string[] } = { errors: [] };
+    const text = (e: any) => [e?.message, ...(e?.logs ?? [])].join(" ");
+    const brief = (e: any) => /Error Message: [^"]*/.exec(text(e))?.[0] ?? String(e?.message ?? e).slice(0, 200);
+    try {
+      const lp = await this.pm.fetchLpPosition(market, this.keeper.publicKey);
+      if (lp) out.residualsSig = await this.pm.send.claimLpResiduals(market);
+    } catch (e: any) {
+      if (!/NoResidualsToClaim/i.test(text(e))) out.errors.push(`residuals: ${brief(e)}`);
+    }
+    try {
+      const bal = await this.outcomeBalances(market);
+      if (bal.yes + bal.no > 0) out.claimSig = await this.pm.send.claimWinnings(market);
+    } catch (e: any) {
+      out.errors.push(`claim: ${brief(e)}`);
+    }
+    return out;
   }
 }

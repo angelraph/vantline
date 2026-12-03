@@ -6,7 +6,7 @@ import { LiveBadge, Score, TeamBadge, homeProbBps, statusText } from "@/componen
 export default function Embed({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
   const { data, error } = useGame(id);
-  if (error) return <div className="p-4 text-[13px] text-muted">Game unavailable.</div>;
+  if (error && !data) return <div className="p-4 text-[13px] text-muted">Game unavailable.</div>;
   if (!data) return <div className="skeleton m-2 h-[230px] rounded-2xl" />;
   const g = data.game;
   const p = homeProbBps(g);

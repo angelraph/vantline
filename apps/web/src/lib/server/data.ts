@@ -108,9 +108,17 @@ function hex(c: string | undefined, fallback: string) {
   return c && /^[0-9a-f]{6}$/i.test(c) ? `#${c}` : fallback;
 }
 
+/** Calendar date in US Eastern time (YYYYMMDD), as the scoreboards count days. */
+function etDate(ts: number): string {
+  return new Date((ts - 5 * 3600) * 1000).toISOString().slice(0, 10).replace(/-/g, "");
+}
+
 async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
-  return cached(`espn:${sport}:${date ?? "today"}`, date ? 30_000 : 4000, async () => {
-    const r = await fetch(date ? `${ESPN[sport]}?dates=${date}` : ESPN[sport], { cache: "no-store" });
+  // A scoreboard two or more days old no longer changes.
+  const old = !!date && date < etDate(Date.now() / 1000 - 2 * 86_400);
+  return cached(`espn:${sport}:${date ?? "today"}`, old ? 3_600_000 : date ? 30_000 : 4000, async () => {
+    const r = await fetch(date ? `${ESPN[sport]}?dates=${date}` : ESPN[sport], { cache: "no-store", signal: AbortSignal.timeout(8000) });
+    if (!r.ok) throw new Error(`scoreboard unavailable (${r.status})`);
     const j = await r.json();
     return (j.events ?? []).map((e: any): GameView => {
       const c = e.competitions[0];
@@ -159,6 +167,9 @@ export function gamePda(cluster: Cluster, feedAuthority: PublicKey, gameId: stri
 
 /** Authority of the Vantline feed (the keeper wallet). Game accounts are PDAs under it. */
 const FEED_AUTHORITY = new PublicKey(process.env.SCOREFEED_AUTHORITY ?? "3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB");
+
+/** ScoreFeed's sport code for the NFL (see SPORT_CODE in the keeper). */
+const SPORT_NFL = 1;
 
 type SfRec = { pubkey: string; gameId: string; market: string; g: any };
 
@@ -242,8 +253,37 @@ export function marketName(g: { home: string; away: string; sport: Sport; startT
   return `${raw(g.home)} beats ${raw(g.away)}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
 }
 
-export async function listGames(cluster: Cluster, sports: Sport[] = ["nba"], date?: string): Promise<GameView[]> {
-  const games = structuredClone((await Promise.all(sports.map((s) => espnGames(s, date)))).flat());
+export async function listGames(cluster: Cluster, sports: Sport[] = ["nba", "nfl"], date?: string): Promise<GameView[]> {
+  return withChain(cluster, (await Promise.all(sports.map((s) => espnGames(s, date)))).flat());
+}
+
+/**
+ * Today's slate plus the last `days` days. The scoreboard drops finished games once it moves to a
+ * new day, but people still need to find and claim their positions in them.
+ */
+export async function listRecentGames(cluster: Cluster, days = 7): Promise<GameView[]> {
+  const now = Date.now() / 1000;
+  const dates = Array.from({ length: days }, (_, i) => etDate(now - (i + 1) * 86_400));
+  const sports: Sport[] = ["nba", "nfl"];
+  const today = await Promise.all(sports.map((s) => espnGames(s)));
+  const past = await Promise.all(sports.flatMap((s) => dates.map((d) => espnGames(s, d).catch(() => [] as GameView[]))));
+  const byId = new Map([...past.flat(), ...today.flat()].map((g) => [g.gameId, g]));
+  return withChain(cluster, [...byId.values()]);
+}
+
+/** One game by id, including past ones: its score account says which day to look up. */
+export async function findGame(cluster: Cluster, id: string): Promise<GameView | null> {
+  if (!/^\d{1,18}$/.test(id)) return null;
+  const now = (await listGames(cluster)).find((g) => g.gameId === id);
+  if (now) return now;
+  const rec = (await scoreFeedGames(cluster, [id]))[0];
+  if (!rec) return null;
+  const sport: Sport = num(rec.g.sport) === SPORT_NFL ? "nfl" : "nba";
+  return (await listGames(cluster, [sport], etDate(num(rec.g.startTs)))).find((g) => g.gameId === id) ?? null;
+}
+
+async function withChain(cluster: Cluster, source: GameView[]): Promise<GameView[]> {
+  const games = structuredClone(source);
   const [sf, km] = await Promise.all([
     scoreFeedGames(cluster, games.map((g) => g.gameId)).catch((e) => (console.error("scorefeed read failed:", e?.message ?? e), [] as SfRec[])),
     keeperMarkets(cluster).catch(() => new Map<string, string>()),
@@ -295,6 +335,10 @@ export interface HistoryItem {
 }
 
 const histStore = new Map<string, Map<string, HistoryItem>>();
+/** Games whose every transaction has been read. */
+const histComplete = new Set<string>();
+/** Until when to leave old-transaction lookups alone, after the RPC turned one down. */
+let backfillPausedUntil = 0;
 
 function fromMemo(sig: string, ts: number, memo: string | null | undefined): HistoryItem | null {
   if (!memo) return null;
@@ -342,9 +386,9 @@ function fromLogs(sig: string, ts: number, logs: string[]): HistoryItem {
   return item;
 }
 
-export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise<HistoryItem[]> {
+export async function gameHistory(cluster: Cluster, gamePdaStr: string, ttlMs = 12_000): Promise<HistoryItem[]> {
   const cfg = getClusterConfig(cluster);
-  return cached(`hist:${gamePdaStr}`, 12_000, async () => {
+  return cached(`hist:${gamePdaStr}`, ttlMs, async () => {
     const c = conn(cfg.scoreFeedCluster);
     const sigs = await c.getSignaturesForAddress(new PublicKey(gamePdaStr), { limit: 250 });
     const known = histStore.get(gamePdaStr) ?? new Map<string, HistoryItem>();
@@ -360,10 +404,16 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise
       else rest.push(s);
     }
     // Older or non-memo transactions (game creation, market link): a few per call, best effort.
+    // They are optional, so they get no retries and never hold up the page.
+    const once = new Connection(cfg.scoreFeedCluster === cluster ? cfg.rpc : getClusterConfig(cfg.scoreFeedCluster).rpc, {
+      commitment: "confirmed",
+      disableRetryOnRateLimit: true,
+      fetch: (url, init) => fetch(url as any, { ...(init as any), signal: AbortSignal.timeout(4000) }) as any,
+    });
     try {
-      for (let i = 0; i < Math.min(rest.length, 15); i += 5) {
+      for (let i = 0; i < Math.min(rest.length, 15) && Date.now() > backfillPausedUntil; i += 5) {
         const batch = rest.slice(i, i + 5);
-        const txs = await c.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
+        const txs = await once.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
         txs.forEach((tx, j) => {
           if (!tx) return;
           const sig = batch[j].signature;
@@ -371,8 +421,11 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string): Promise
         });
       }
     } catch (e) {
-      console.warn("history tx fetch:", String((e as Error)?.message ?? e).split("\n")[0]);
+      backfillPausedUntil = Date.now() + 60_000;
+      console.warn("history tx fetch paused for 60s:", String((e as Error)?.message ?? e).slice(0, 80));
     }
+    if (sigs.every((s) => s.err || known.has(s.signature))) histComplete.add(gamePdaStr);
+    else histComplete.delete(gamePdaStr);
     return [...known.values()].sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.ts - b.ts);
   });
 }
@@ -392,11 +445,17 @@ export interface NetworkStats {
 
 export async function networkStats(cluster: Cluster): Promise<NetworkStats> {
   return cached(`stats:${cluster}`, 60_000, async () => {
-    const games = await listGames(cluster, ["nba", "nfl"]).catch(() => [] as GameView[]);
+    const games = await listRecentGames(cluster).catch(() => [] as GameView[]);
     const [sf, totals] = await Promise.all([scoreFeedGames(cluster, games.map((g) => g.gameId)).catch(() => [] as SfRec[]), feedTotals(cluster).catch(() => null)]);
     const byId = new Map(games.map((g) => [g.gameId, g]));
     const withMarket = sf.filter((x) => x.market !== PublicKey.default.toBase58());
-    const histories = await Promise.all(sf.slice(0, 40).map((x) => gameHistory(cluster, x.pubkey).then((h) => ({ x, h })).catch(() => ({ x, h: [] as HistoryItem[] }))));
+    const histories: { x: SfRec; h: HistoryItem[] }[] = [];
+    // A few at a time: public RPCs reject bursts. A finished game that has been read in full is kept longer.
+    for (let i = 0; i < sf.length; i += 8) {
+      histories.push(...(await Promise.all(sf.slice(i, i + 8).map((x) =>
+        gameHistory(cluster, x.pubkey, num(x.g.status) === 2 && histComplete.has(x.pubkey) ? 3_600_000 : 12_000).then((h) => ({ x, h })).catch(() => ({ x, h: [] as HistoryItem[] })),
+      ))));
+    }
     let scoreUpdates = 0, finals = 0, shieldRebalances = 0, cap = 0;
     const recent: NetworkStats["recent"] = [];
     for (const { x, h } of histories) {

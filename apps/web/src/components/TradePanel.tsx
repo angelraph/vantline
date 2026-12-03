@@ -65,7 +65,11 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
       <div className="card p-5">
         <div className="flex items-center gap-2 text-[14px] font-semibold"><span className="h-2 w-2 rounded-full bg-warn" /> Market not open yet</div>
         <p className="mt-2 text-[13px] leading-relaxed text-muted">
-          {g.status === "final" ? "This game didn't have a market." : "Each market opens 90 minutes before tip-off, seeded at the pregame line. The odds shown now are the model's fair value."}
+          {g.status === "final"
+            ? "This game didn't have a market."
+            : cfg.realMoney
+              ? "There is no mainnet market for this game yet. The odds shown are the model's fair value. Switch to devnet to trade with test USDC."
+              : `This market opens ${g.sport === "nfl" ? "about a day before kickoff" : "90 minutes before tip-off"}, seeded at the pregame line. The odds shown now are the model's fair value.`}
         </p>
       </div>
     );
@@ -90,7 +94,8 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
     try {
       const sig = await f();
       setMsg({ ok: true, text: `${label}`, sig });
-      await Promise.all([load(), t.refresh()]);
+      // The trade is done; a failed refresh must not be reported as a failed trade.
+      await Promise.all([load(), t.refresh()]).catch(() => {});
       onTraded();
     } catch (e: any) {
       const mapped = mapAnchorError(e);
@@ -117,6 +122,11 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
   // Between the final whistle and settlement the outcome is known: no new buys, cash out only.
   const settling = g.status === "final" && !state?.resolved;
   const curTab: Tab = settling ? "sell" : tab;
+  // The scoreboard has moved on but the on-chain score hasn't: the pool price is out of date.
+  const behind =
+    g.status === "live" && !!g.onchain &&
+    (g.onchain.homeScore !== g.homeScore || g.onchain.awayScore !== g.awayScore) &&
+    Date.now() / 1000 - (g.onchain.updatedTs || g.startTs) > 120;
 
   return (
     <div className="card overflow-hidden">
@@ -167,6 +177,11 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
             })}
           </div>
 
+          {behind && (
+            <p className="mt-3 rounded-lg bg-warn/10 px-3 py-2 text-[12px] leading-relaxed text-warn">
+              On-chain score updates are running late for this game, so the pool price may not match the current score.
+            </p>
+          )}
           {settling && (
             <p className="mt-3 rounded-lg bg-panel-2 px-3 py-2 text-[12px] leading-relaxed text-muted">
               Final score is in. The market settles after the 30-minute correction window; until then you can cash out at the pool price, or wait and claim $1 per winning share.
@@ -214,7 +229,7 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
                 className="mt-4 h-12 w-full rounded-xl font-bold text-white shadow-lg transition hover:brightness-110 disabled:opacity-50"
                 style={{ background: t.kind === "none" ? "linear-gradient(135deg,#8b5cf6,#c84cf0)" : teamColor }}
               >
-                {busy ?? (t.kind === "none" ? "Connect wallet" : !open ? "Market closed" : amount > balance ? "Not enough USDC" : amount <= 0 ? "Enter an amount" : `Buy ${side === "home" ? g.home : g.away} · ${usd(amount)}`)}
+                {busy ?? (t.kind === "none" ? "Connect wallet" : !open ? "Market closed" : t.status === "funding" || t.status === "loading" ? "Funding test wallet…" : t.status === "error" ? "Test wallet not funded" : amount > balance ? "Not enough USDC" : amount <= 0 ? "Enter an amount" : `Buy ${side === "home" ? g.home : g.away} · ${usd(amount)}`)}
               </button>
             </>
           ) : (
@@ -252,7 +267,15 @@ export function TradePanel({ g, onTraded, initialSide = "home" }: { g: GameView;
           {msg.sig && <a className="ml-2 underline" href={cfg.explorerTx(msg.sig)} target="_blank" rel="noreferrer">View transaction</a>}
         </div>
       )}
-      {t.kind === "burner" && t.status === "error" && !(t.balances?.usdc) && <p className="px-5 pb-4 text-[12px] text-down">Test wallet funding failed: {t.error}</p>}
+      {t.kind === "burner" && t.status === "error" && (
+        <p className="px-5 pb-4 text-[12px] leading-relaxed text-down">
+          Test wallet can&apos;t trade yet: {t.error}. Retrying automatically.{" "}
+          <button onClick={t.retryFunding} className="font-semibold underline">Try now</button>
+          {t.publicKey && (
+            <> or send devnet SOL from <a className="font-semibold underline" href="https://faucet.solana.com" target="_blank" rel="noreferrer">faucet.solana.com</a> to <span className="break-all font-mono">{t.publicKey.toBase58()}</span></>
+          )}
+        </p>
+      )}
     </div>
   );
 }

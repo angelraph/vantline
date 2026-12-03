@@ -25,6 +25,8 @@ export interface Trader {
   status: "loading" | "funding" | "ready" | "error" | "disconnected";
   error: string | null;
   refresh: () => Promise<void>;
+  /** Ask for test funds again (test wallet only). */
+  retryFunding?: () => void;
   useBurner: boolean;
   setUseBurner: (b: boolean) => void;
 }
@@ -61,7 +63,7 @@ function TraderInner({ children }: { children: ReactNode }) {
     setWalletBal({ sol: lamports / LAMPORTS_PER_SOL, usdc });
   }, [anchorWallet, connection, usdcMint]);
   useEffect(() => {
-    refreshWallet();
+    refreshWallet().catch(() => {});
   }, [refreshWallet]);
 
   const value: Trader = useMemo(() => {
@@ -69,7 +71,7 @@ function TraderInner({ children }: { children: ReactNode }) {
     if (burnerAllowed && !preferWallet) {
       return {
         kind: "burner", publicKey: burner.publicKey, client: burner.client, readClient, connection,
-        balances: burner.balances, status: burner.status, error: burner.error, refresh: burner.refresh,
+        balances: burner.balances, status: burner.status, error: burner.error, refresh: burner.refresh, retryFunding: burner.retry,
         useBurner, setUseBurner,
       };
     }

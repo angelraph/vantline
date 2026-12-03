@@ -24,7 +24,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
     if (s === "home" || s === "away") setSide(s);
   }, []);
 
-  if (error) return <div className="mx-auto max-w-7xl px-4 py-16 text-center text-muted sm:px-6">Couldn&apos;t load this game: {error}. <Link href="/markets" className="text-text underline">Back to markets</Link></div>;
+  if (error && !data) return <div className="mx-auto max-w-7xl px-4 py-16 text-center text-muted sm:px-6">Couldn&apos;t load this game: {error}. <Link href="/markets" className="text-text underline">Back to markets</Link></div>;
   if (!data) return <GameSkeleton />;
   const { game: g, history } = data;
 
@@ -260,13 +260,13 @@ function ResolutionCards({ g, history }: { g: GameView; history: HistoryItem[] }
       <div className="card p-4">
         <div className="text-[11px] font-bold uppercase tracking-wider text-dim">Resolution source</div>
         <div className="mt-2 text-[14px] font-semibold">ScoreFeed program</div>
-        <p className="mt-1 text-[12px] text-muted">Two-source quorum on the final, {g.onchain ? sourcesLabel(g.onchain.sources) : "ESPN + CBS"}.</p>
+        <p className="mt-1 text-[12px] text-muted">Two-source quorum on the final, {g.onchain?.sources ? sourcesLabel(g.onchain.sources) : "ESPN + CBS"}.</p>
         {g.gamePda && <a href={proof.explorerAccount(g.gamePda)} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[12px] font-semibold text-[#c4b0ff] hover:underline">Game account {short(g.gamePda)} ↗</a>}
       </div>
       <div className="card p-4">
         <div className="text-[11px] font-bold uppercase tracking-wider text-dim">Market</div>
         <div className="mt-2 text-[14px] font-semibold">{g.market ? (g.market.resolved ? "Settled" : "Open on pm-AMM") : "Not open"}</div>
-        <p className="mt-1 text-[12px] text-muted">{g.market ? `Liquidity ${usd(g.market.poolUsdc, 0)}` : "Opens 90 minutes before tip-off."}</p>
+        <p className="mt-1 text-[12px] text-muted">{g.market ? `Liquidity ${usd(g.market.poolUsdc, 0)}` : (cfg.realMoney ? "No mainnet market yet." : g.sport === "nfl" ? "Opens about a day before kickoff." : "Opens 90 minutes before tip-off.")}</p>
         {g.market && <a href={cfg.explorerAccount(g.market.address)} target="_blank" rel="noreferrer" className="mt-2 inline-block text-[12px] font-semibold text-[#c4b0ff] hover:underline">Market {short(g.market.address)} ↗</a>}
       </div>
       <div className="card p-4">

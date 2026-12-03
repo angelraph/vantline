@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
 import { homeWinProb, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
@@ -19,6 +19,10 @@ export interface GameRecord {
   gamePda?: string;
   market?: string;
   marketEndTs?: number;
+  /** Steps still to do after the market was created (absent once everything is done). */
+  setup?: { linked?: boolean; yes?: boolean; no?: boolean };
+  /** A market creation was sent at least once. */
+  openTried?: boolean;
   seq: number;
   lastHome: number;
   lastAway: number;
@@ -44,6 +48,8 @@ export interface EngineOptions {
   leadSecsBySport?: Partial<Record<Sport, number>>;
   /** Market lifetime after tip-off (pm-AMM resolves only after endTs). */
   marketSecsAfterStart: number;
+  /** Per-sport override of marketSecsAfterStart. */
+  marketSecsBySport?: Partial<Record<Sport, number>>;
   /** Final-score challenge window (must match the program constant). */
   challengeSecs: number;
   dryRun: boolean;
@@ -65,6 +71,9 @@ export interface EngineOptions {
 /** SOL locked as rent when a pm-AMM market is created (measured on devnet, same on mainnet). */
 export const MARKET_RENT_LAMPORTS = 27_800_000;
 
+/** Games handled at the same time. More would trip public RPC rate limits. */
+const MAX_PARALLEL = 4;
+
 export class Engine {
   private games: Record<string, GameRecord> = {};
   private stateFile: string;
@@ -75,7 +84,7 @@ export class Engine {
     mkdirSync(opt.dataDir, { recursive: true });
     this.stateFile = join(opt.dataDir, `games-${chain.cfg.cluster}.json`);
     this.eventsFile = join(opt.dataDir, `events-${chain.cfg.cluster}.jsonl`);
-    if (existsSync(this.stateFile)) this.games = JSON.parse(readFileSync(this.stateFile, "utf8"));
+    this.games = this.load();
   }
 
   private said = new Set<string>();
@@ -86,8 +95,31 @@ export class Engine {
     this.opt.log(msg);
   }
 
+  private load(): Record<string, GameRecord> {
+    const files = [this.stateFile, `${this.stateFile}.bak`].filter((x) => existsSync(x));
+    for (const file of files) {
+      try {
+        return JSON.parse(readFileSync(file, "utf8"));
+      } catch {
+        this.opt.log(`state file ${file} is unreadable`);
+      }
+    }
+    // Starting empty here would open a second market for every game.
+    if (files.length) throw new Error("no readable keeper state; restore the games file before starting");
+    return {};
+  }
+
+  /** Write to a side file and swap it in, so a crash mid-write can't leave half a file. */
   private save() {
-    writeFileSync(this.stateFile, JSON.stringify(this.games, null, 2));
+    const tmp = `${this.stateFile}.tmp`;
+    writeFileSync(tmp, JSON.stringify(this.games, null, 2));
+    try {
+      if (existsSync(this.stateFile)) copyFileSync(this.stateFile, `${this.stateFile}.bak`);
+      renameSync(tmp, this.stateFile);
+    } catch {
+      // Windows refuses the swap while another process has the file open.
+      writeFileSync(this.stateFile, JSON.stringify(this.games, null, 2));
+    }
   }
 
   private event(type: string, g: GameRecord, extra: Record<string, unknown> = {}) {
@@ -101,43 +133,96 @@ export class Engine {
   private failures = new Map<string, number>();
 
   async tick(now = Math.floor(Date.now() / 1000)): Promise<void> {
-    for (const key of this.book.keys()) {
-      if (this.busy.has(key)) continue;
-      if ((this.backoff.get(key) ?? 0) > Date.now()) continue;
-      this.busy.add(key);
-      try {
-        await this.step(key, now);
-        this.failures.delete(key);
-      } catch (e: any) {
-        // A transaction can land after the process that sent it stopped, leaving the saved seq
-        // behind the chain. Resync from the game account and retry on the next tick.
-        const g = this.games[key];
-        if (g && this.chain.feedProgram && JSON.stringify(e?.logs ?? e?.message ?? "").includes("BadSequence")) {
-          const acct = await this.chain.fetchGame(BigInt(g.gameId)).catch(() => null);
-          if (acct) {
-            g.seq = Number(acct.seq);
-            this.save();
-            this.opt.log(`resynced ${key} seq to ${g.seq}`);
-            continue;
-          }
-        }
-        // Back off failing games (30s, 60s, ... up to 5 min) so retries don't flood the RPC.
-        const n = (this.failures.get(key) ?? 0) + 1;
-        this.failures.set(key, n);
-        this.backoff.set(key, Date.now() + Math.min(300_000, 30_000 * n));
-        this.opt.log(`error ${key} (retry in ${Math.min(300, 30 * n)}s): ${String(e?.message ?? e).split(/\r?\n/)[0]}`, { logs: e?.logs?.slice?.(-4) });
-      } finally {
-        this.busy.delete(key);
-      }
+    // Saved games stay in the list after the feeds move on to the next day, so they still settle.
+    const keys = [...new Set([...this.book.keys(), ...this.unsettled().map((g) => g.key)])];
+    const live = (k: string) => (this.games[k]?.status === "live" ? 0 : 1);
+    keys.sort((a, b) => live(a) - live(b));
+    let i = 0;
+    const worker = async () => {
+      while (i < keys.length && this.busy.size < MAX_PARALLEL) await this.run(keys[i++], now);
+    };
+    await Promise.all(Array.from({ length: MAX_PARALLEL }, worker));
+  }
+
+  /** Games with a market that hasn't settled yet. */
+  private unsettled(): GameRecord[] {
+    return Object.values(this.games).filter((g) => g.market && g.status !== "resolved");
+  }
+
+  /** Unsettled games that should be under way or over but are missing from the feeds' current pages. */
+  missingDates(now = Math.floor(Date.now() / 1000)): { sport: Sport; ymd: string }[] {
+    const out = new Map<string, { sport: Sport; ymd: string }>();
+    for (const g of this.unsettled()) {
+      if (g.status === "final" || now < g.startTs || this.book.get(g.key)) continue;
+      const [sport, ymd] = g.key.split(":");
+      out.set(`${sport}:${ymd}`, { sport: sport as Sport, ymd });
     }
+    return [...out.values()];
+  }
+
+  private async run(key: string, now: number): Promise<void> {
+    if (this.busy.has(key) || (this.backoff.get(key) ?? 0) > Date.now()) return;
+    this.busy.add(key);
+    try {
+      await this.step(key, now);
+      this.failures.delete(key);
+    } catch (e: any) {
+      const g = this.games[key];
+      // A transaction can land after the process that sent it stopped waiting, leaving the saved
+      // state behind the chain. Resync from the game account and retry on the next tick.
+      if (g && this.chain.feedProgram && /BadSequence|GameClosed/.test(JSON.stringify(e?.logs ?? "") + String(e?.message ?? ""))) {
+        const acct = await this.chain.fetchGame(BigInt(g.gameId)).catch(() => null);
+        if (acct && this.resync(g, acct)) return;
+      }
+      // Back off so retries don't flood the RPC: 30s, 60s, ... up to 5 min. A live game only waits
+      // a few seconds, because its pool sits at a stale price until the update lands.
+      const n = (this.failures.get(key) ?? 0) + 1;
+      this.failures.set(key, n);
+      const wait = g?.status === "live" ? Math.min(15, 3 * n) : Math.min(300, 30 * n);
+      this.backoff.set(key, Date.now() + wait * 1000);
+      this.opt.log(`error ${key} (retry in ${wait}s): ${String(e?.message ?? e).split(/\r?\n/)[0]}`, { logs: e?.logs?.slice?.(-4) });
+    } finally {
+      this.busy.delete(key);
+    }
+  }
+
+  /** Copy what the chain already knows into the saved record. False if there was nothing to learn. */
+  private resync(g: GameRecord, acct: any): boolean {
+    if (Number(acct.status) === STATUS.final && g.status !== "final") {
+      g.seq = Number(acct.seq);
+      g.lastHome = Number(acct.homeScore);
+      g.lastAway = Number(acct.awayScore);
+      g.status = "final";
+      g.finalTs = Number(acct.finalTs);
+      g.winner = g.lastHome > g.lastAway ? "home" : "away";
+      g.lastFairBps = g.winner === "home" ? 10_000 : 0;
+    } else if (g.seq !== Number(acct.seq)) {
+      g.seq = Number(acct.seq);
+    } else return false;
+    this.save();
+    this.opt.log(`resynced ${g.key} to seq ${g.seq} (${g.status})`);
+    return true;
   }
 
   private async step(key: string, now: number) {
     const c = this.book.get(key);
     const meta = this.book.meta(key);
+    let g = this.games[key];
+    if (g?.status === "resolved") return;
+
+    // Settlement needs only the recorded final, so it goes ahead even when the feeds are down.
+    if (g?.status === "final") {
+      if (g.market && g.finalTs && g.marketEndTs && now >= g.finalTs + this.opt.challengeSecs && now >= g.marketEndTs) {
+        if (c?.final && (c.final.homeScore > c.final.awayScore ? "home" : "away") !== g.winner) {
+          this.once(`winner:${key}`, `${key}: feeds now disagree with the recorded winner, not settling`);
+          return;
+        }
+        await this.resolve(g);
+      }
+      return;
+    }
     if (!c || !meta?.providerId || !meta.startTs) return;
 
-    let g = this.games[key];
     if (!g) {
       if (meta.status !== "scheduled" && meta.status !== "live") return; // only track games we saw before they ended
       g = this.games[key] = {
@@ -148,7 +233,13 @@ export class Engine {
       };
       this.save();
     }
-    if (g.status === "resolved" || g.status === "cancelled") return;
+    if (g.status === "cancelled") {
+      // Postponed and suspended games can come back.
+      if (c.fast.status === "cancelled") return;
+      g.status = "scheduled";
+      this.save();
+      this.event("reinstated", g);
+    }
     if (meta.homeSpread !== undefined && g.status === "scheduled" && !g.market) g.homeSpread = meta.homeSpread;
 
     // 1. Market + on-chain game, shortly before tip-off (or immediately if already live).
@@ -157,9 +248,11 @@ export class Engine {
       await this.openMarket(g, now);
     }
     if (!g.market) return;
+    if (g.setup) await this.finishSetup(g);
 
     // 2. Final score: needs final quorum (both sources).
-    if (c.final && g.status !== "final") {
+    if (c.finalConflict) this.once(`conflict:${key}`, `${key}: sources disagree on the final score, waiting`);
+    if (c.final) {
       await this.finalize(g, c);
       return;
     }
@@ -171,22 +264,18 @@ export class Engine {
     }
 
     // 3. Live score change -> post + shield rebalance in ONE transaction.
-    if (g.status !== "final" && c.fast.status === "live") {
+    if (c.fast.status === "live" && c.fast.period > 0) {
       const f = c.fast;
       const changed = f.homeScore !== g.lastHome || f.awayScore !== g.lastAway || f.period !== g.lastPeriod;
-      if (changed) await this.onScore(g, c, now);
-    }
-
-    // 4. Resolve after the challenge window and market expiry.
-    if (g.status === "final" && g.finalTs && g.marketEndTs && now >= g.finalTs + this.opt.challengeSecs && now >= g.marketEndTs) {
-      await this.resolve(g);
+      // The program rejects a period that goes backwards, so wait for the feed to catch up.
+      if (changed && f.period >= g.lastPeriod) await this.onScore(g, c, now);
     }
   }
 
   private async openMarket(g: GameRecord, now: number) {
     const chain = this.chain;
     const seedBps = toSeedBps(pregameHomeProb(g.sport, g.homeSpread));
-    const endTs = Math.max(g.startTs + this.opt.marketSecsAfterStart, now + 600);
+    const endTs = Math.max(g.startTs + (this.opt.marketSecsBySport?.[g.sport] ?? this.opt.marketSecsAfterStart), now + 600);
     const date = new Date(g.startTs * 1000 - 5 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
     const name = `${g.home} beats ${g.away}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
     const lim = this.opt.limits;
@@ -210,32 +299,64 @@ export class Engine {
       this.opt.log(`[dry] open market ${name} seed=${seedBps}`);
       return;
     }
+    const need = (this.opt.liquidityUsdc + 2 * this.opt.inventoryUsdc) * 1_000_000;
+    if ((await chain.usdcBalance()) < need) {
+      this.once(`usdc:${g.key}`, `waiting to open ${g.away}@${g.home}: needs ${need / 1e6} USDC`);
+      this.backoff.set(g.key, Date.now() + 60_000);
+      return;
+    }
     if (chain.feedProgram) {
       g.gamePda = (await chain.initGame({ gameId: BigInt(g.gameId), sport: g.sport, home: g.home, away: g.away, startTs: g.startTs, homeSpread: g.homeSpread })).toBase58();
     }
-    const res = await chain.pm.send.createMarket({ name, durationSecs: endTs - now, initialPriceBps: seedBps, depositUsdc: this.opt.liquidityUsdc });
-    g.market = res.marketPda;
-    g.marketEndTs = endTs;
+    // After a failed attempt the market may exist anyway (confirmation lost). Adopt it, don't pay twice.
+    const found = g.openTried ? await chain.findOwnMarket(name) : null;
+    if (found) {
+      g.market = found.market;
+      g.marketEndTs = found.endTs;
+    } else {
+      g.openTried = true;
+      this.save();
+      const res = await chain.pm.send.createMarket({ name, durationSecs: endTs - now, initialPriceBps: seedBps, depositUsdc: this.opt.liquidityUsdc });
+      g.market = res.marketPda;
+      g.marketEndTs = endTs;
+      this.event("market_opened", g, { name, seedBps, endTs, sig: res.signature, liquidityUsdc: this.opt.liquidityUsdc });
+    }
     g.lastFairBps = seedBps;
+    g.setup = {};
     this.save();
-    this.event("market_opened", g, { name, seedBps, endTs, sig: res.signature, liquidityUsdc: this.opt.liquidityUsdc });
+  }
 
-    const market = new PublicKey(g.market);
-    if (chain.feedProgram) {
+  /** Link the market to its score account and stock the shield. Picks up where a failed try stopped. */
+  private async finishSetup(g: GameRecord) {
+    const chain = this.chain;
+    const market = new PublicKey(g.market!);
+    const s = g.setup!;
+    if (chain.feedProgram && !s.linked) {
       const sig = await chain.send([await chain.ixSetMarket(BigInt(g.gameId), market)]);
+      s.linked = true;
+      this.save();
       this.event("market_linked", g, { sig });
     }
     // Seed the shield's YES/NO inventory (keeper is market creator: half the 2% fee comes back).
     if (this.opt.inventoryUsdc > 0) {
-      const p = seedBps / 10_000;
+      const p = g.lastFairBps / 10_000;
       const total = this.opt.inventoryUsdc * 2 * 1_000_000;
-      for (const [dir, amt] of [["usdcToYes", Math.round(total * p)], ["usdcToNo", Math.round(total * (1 - p))]] as const) {
+      const bal = await chain.outcomeBalances(market);
+      for (const [side, dir, share] of [["yes", "usdcToYes", p], ["no", "usdcToNo", 1 - p]] as const) {
+        if (s[side]) continue;
         const m = await chain.pm.fetchMarket(market);
-        const q = quoteSwap(m!, dir, amt);
-        const sig = await chain.pm.send.swap(market, dir, amt, minOutput(q, 300));
-        this.event("inventory_seeded", g, { dir, amt, sig });
+        if (!m || marketState(m).expired) break;
+        if (bal[side] === 0) {
+          const amt = Math.round(total * share);
+          const sig = await chain.pm.send.swap(market, dir, amt, minOutput(quoteSwap(m, dir, amt), 300));
+          this.event("inventory_seeded", g, { dir, amt, sig });
+        }
+        s[side] = true;
+        this.save();
       }
     }
+    delete g.setup;
+    this.save();
   }
 
   private async onScore(g: GameRecord, c: Consensus, now: number) {
@@ -256,12 +377,14 @@ export class Engine {
 
     // Shield: move the pool to fair value with a fee-free YES<->NO swap from keeper inventory.
     let plan: ReturnType<typeof planRebalanceFromPrice> | null = null;
+    let wanted = false;
     const m = await chain.pm.fetchMarket(market);
     if (m && !m.resolved) {
       const s = marketState(m, now);
       if (!s.expired) {
         const bal = await chain.outcomeBalances(market);
         const p = planRebalanceFromPrice(s.price, s.lEff, fair, { minMove: 0.004 });
+        wanted = p.direction !== "none";
         const maxIn = p.direction === "noToYes" ? bal.no : bal.yes;
         plan = p.direction === "none" ? p : planRebalanceFromPrice(s.price, s.lEff, fair, { minMove: 0.004, maxIn: maxIn * 0.98 });
         if (plan.direction !== "none" && plan.amountIn >= 10_000) {
@@ -292,7 +415,8 @@ export class Engine {
       g.rebalances += 1;
     }
     this.save();
-    if (plan) await this.topUpInventory(g, market).catch((e) => this.opt.log(`top-up ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`));
+    // Also when the shield was skipped for lack of inventory: that is when a top-up matters most.
+    if (wanted) await this.topUpInventory(g, market).catch((e) => this.opt.log(`top-up ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`));
     this.event("score", g, {
       sig, seq, period: f.period, clock: f.clockSecs, home: f.homeScore, away: f.awayScore, fairBps, sources: c.sources,
       shield: plan ? { dir: plan.direction, amountIn: plan.amountIn, before: plan.priceBefore, after: plan.priceAfter, captured: plan.capturedValue } : null,
@@ -325,8 +449,10 @@ export class Engine {
     const market = new PublicKey(g.market!);
     const m = await this.chain.pm.fetchMarket(market);
     if (m?.resolved) {
+      // The resolve landed but its confirmation was lost: the funds still need collecting.
       g.status = "resolved";
       this.save();
+      await this.recycle(g, market);
       return;
     }
     const sig = await this.chain.pm.send.resolveMarket(market, g.winner === "home" ? "yes" : "no");
@@ -359,25 +485,15 @@ export class Engine {
     }
   }
 
-  /** After settlement, pull the keeper's liquidity and winning inventory back so the next slate can be funded. */
+  /**
+   * After settlement, pull the keeper's liquidity and winning inventory back so the next slate can
+   * be funded. If a step fails, `src/sweep.ts` can be run later: both claims stay open.
+   */
   private async recycle(g: GameRecord, market: PublicKey) {
-    const pm = this.chain.pm;
-    const me = this.chain.keeper.publicKey;
-    try {
-      const lp = await pm.fetchLpPosition(market, me);
-      if (lp && Number(lp.shares.toString()) > 0) {
-        const sig = await pm.send.withdrawLiquidity(market, lp.shares as any);
-        this.event("liquidity_withdrawn", g, { sig, shares: lp.shares.toString() });
-      }
-    } catch (e: any) {
-      this.opt.log(`withdraw ${g.key}: ${e.message?.slice(0, 160)}`);
-    }
-    try {
-      const sig = await pm.send.claimWinnings(market);
-      this.event("winnings_claimed", g, { sig });
-    } catch (e: any) {
-      this.opt.log(`claim ${g.key}: ${e.message?.slice(0, 160)}`);
-    }
+    const r = await this.chain.recoverSettled(market);
+    if (r.residualsSig) this.event("liquidity_recovered", g, { sig: r.residualsSig });
+    if (r.claimSig) this.event("winnings_claimed", g, { sig: r.claimSig });
+    for (const e of r.errors) this.opt.log(`recover ${g.key}: ${e}`);
   }
 
   snapshot(): GameRecord[] {
