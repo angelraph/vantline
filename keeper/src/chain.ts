@@ -71,7 +71,12 @@ export class Chain {
   }
 
   async send(ixs: TransactionInstruction[], signers: Signer[] = [], cu = 1_000_000): Promise<string> {
-    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }), ...ixs);
+    const tx = new Transaction().add(ComputeBudgetProgram.setComputeUnitLimit({ units: cu }));
+    // Small priority fee on mainnet so score transactions land under load (default 2,000
+    // micro-lamports/CU: about 0.000002 SOL on a 1M CU budget).
+    const price = Number(process.env.PRIORITY_MICROLAMPORTS ?? (this.cfg.cluster === "mainnet" ? 2000 : 0));
+    if (price > 0) tx.add(ComputeBudgetProgram.setComputeUnitPrice({ microLamports: price }));
+    tx.add(...ixs);
     return this.provider.sendAndConfirm(tx, signers, { commitment: "confirmed" });
   }
 

@@ -237,7 +237,9 @@ async function markets(cluster: Cluster, addrs: string[]): Promise<Map<string, M
 
 export function marketName(g: { home: string; away: string; sport: Sport; startTs: number }): string {
   const date = new Date(g.startTs * 1000 - 5 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
-  return `${g.home} beats ${g.away}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
+  // The keeper names markets with ESPN's raw codes; undo the display-only renames.
+  const raw = (a: string) => (a === "NOP" || a === "NOS" ? "NO" : a);
+  return `${raw(g.home)} beats ${raw(g.away)}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
 }
 
 export async function listGames(cluster: Cluster, sports: Sport[] = ["nba"], date?: string): Promise<GameView[]> {

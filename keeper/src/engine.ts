@@ -1,7 +1,7 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PublicKey, type TransactionInstruction } from "@solana/web3.js";
-import { homeWinProb, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps } from "@vantline/model";
+import { homeWinProb, planRebalanceFromPrice, pregameHomeProb, secondsRemaining, toSeedBps, type Sport } from "@vantline/model";
 import type { Chain } from "./chain";
 import { STATUS } from "./chain";
 import type { ConsensusBook, Consensus } from "./consensus";
@@ -40,13 +40,30 @@ export interface EngineOptions {
   inventoryUsdc: number;
   /** Create markets this many seconds before tip-off. */
   leadSecs: number;
+  /** Per-sport override of leadSecs (e.g. open NFL markets a day ahead). */
+  leadSecsBySport?: Partial<Record<Sport, number>>;
   /** Market lifetime after tip-off (pm-AMM resolves only after endTs). */
   marketSecsAfterStart: number;
   /** Final-score challenge window (must match the program constant). */
   challengeSecs: number;
   dryRun: boolean;
   log: (msg: string, extra?: Record<string, unknown>) => void;
+  /**
+   * Spend guards (used on mainnet, where each market locks about 0.028 SOL of rent that is
+   * never returned). Unset = no limit.
+   */
+  limits?: {
+    /** Only open markets for games matching one of these: ESPN game id or "AWAY@HOME". */
+    games?: string[];
+    /** Most markets this keeper will ever open on this cluster. */
+    maxMarkets?: number;
+    /** Keep at least this much SOL (lamports) after paying market rent. */
+    minSolLamports?: number;
+  };
 }
+
+/** SOL locked as rent when a pm-AMM market is created (measured on devnet, same on mainnet). */
+export const MARKET_RENT_LAMPORTS = 27_800_000;
 
 export class Engine {
   private games: Record<string, GameRecord> = {};
@@ -59,6 +76,14 @@ export class Engine {
     this.stateFile = join(opt.dataDir, `games-${chain.cfg.cluster}.json`);
     this.eventsFile = join(opt.dataDir, `events-${chain.cfg.cluster}.jsonl`);
     if (existsSync(this.stateFile)) this.games = JSON.parse(readFileSync(this.stateFile, "utf8"));
+  }
+
+  private said = new Set<string>();
+  /** Log a message once per key (skip notices would otherwise repeat every tick). */
+  private once(key: string, msg: string) {
+    if (this.said.has(key)) return;
+    this.said.add(key);
+    this.opt.log(msg);
   }
 
   private save() {
@@ -127,7 +152,8 @@ export class Engine {
     if (meta.homeSpread !== undefined && g.status === "scheduled" && !g.market) g.homeSpread = meta.homeSpread;
 
     // 1. Market + on-chain game, shortly before tip-off (or immediately if already live).
-    if (!g.market && now >= g.startTs - this.opt.leadSecs && c.fast.status !== "final") {
+    const lead = this.opt.leadSecsBySport?.[g.sport] ?? this.opt.leadSecs;
+    if (!g.market && now >= g.startTs - lead && c.fast.status !== "final") {
       await this.openMarket(g, now);
     }
     if (!g.market) return;
@@ -163,6 +189,23 @@ export class Engine {
     const endTs = Math.max(g.startTs + this.opt.marketSecsAfterStart, now + 600);
     const date = new Date(g.startTs * 1000 - 5 * 3600_000).toISOString().slice(5, 10).replace("-", "/");
     const name = `${g.home} beats ${g.away}? ${g.sport.toUpperCase()} ${date}`.slice(0, 64);
+    const lim = this.opt.limits;
+    if (lim) {
+      const matchup = `${g.away}@${g.home}`;
+      if (lim.games && !lim.games.some((x) => x === g.gameId || x.toUpperCase() === matchup)) return;
+      const opened = Object.values(this.games).filter((x) => x.market).length;
+      if (lim.maxMarkets !== undefined && opened >= lim.maxMarkets) {
+        this.once(`cap:${g.key}`, `skip ${matchup}: market cap of ${lim.maxMarkets} reached`);
+        return;
+      }
+      if (lim.minSolLamports !== undefined) {
+        const sol = await chain.connection.getBalance(chain.keeper.publicKey);
+        if (sol < MARKET_RENT_LAMPORTS + lim.minSolLamports) {
+          this.once(`sol:${g.key}`, `skip ${matchup}: ${(sol / 1e9).toFixed(4)} SOL is below rent + reserve (${((MARKET_RENT_LAMPORTS + lim.minSolLamports) / 1e9).toFixed(4)})`);
+          return;
+        }
+      }
+    }
     if (this.opt.dryRun) {
       this.opt.log(`[dry] open market ${name} seed=${seedBps}`);
       return;

@@ -6,7 +6,8 @@
  *   pnpm keeper -- --cluster mainnet  # requires MAINNET_KEEPER=1 and a funded keeper key
  *
  * Env: KEEPER_KEYPAIR (default keys/keeper-<cluster>.json), DEVNET_RPC / MAINNET_RPC,
- *      LIQUIDITY_USDC (100), INVENTORY_USDC (25), SPORTS (nba)
+ *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba)
+ *      Mainnet only: MAINNET_GAMES (required), MAX_MARKETS (1), MIN_SOL (0.005)
  */
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -31,6 +32,17 @@ const cluster = (opt("cluster", process.env.CLUSTER ?? "devnet") as Cluster);
 const dryRun = flag("dry");
 const sports = (process.env.SPORTS ?? "nba").split(",") as Sport[];
 const cfg = getClusterConfig(cluster);
+
+// Mainnet spend guards: each market locks ~0.028 SOL of rent for good, so only open the games
+// listed in MAINNET_GAMES, at most MAX_MARKETS of them, and keep MIN_SOL in reserve for fees.
+const mainnetLimits =
+  cluster === "mainnet"
+    ? {
+        games: (process.env.MAINNET_GAMES ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+        maxMarkets: Number(process.env.MAX_MARKETS ?? 1),
+        minSolLamports: Math.round(Number(process.env.MIN_SOL ?? 0.005) * 1e9),
+      }
+    : undefined;
 
 function log(msg: string, extra?: Record<string, unknown>) {
   const t = new Date().toISOString().slice(11, 19);
@@ -67,6 +79,10 @@ async function main() {
     log("mainnet keeper is disabled (set MAINNET_KEEPER=1 once the keeper wallet is funded). Use --dry to preview.");
     process.exit(1);
   }
+  if (cluster === "mainnet" && !mainnetLimits?.games?.length) {
+    log("mainnet needs MAINNET_GAMES (comma-separated ESPN game ids or AWAY@HOME), so the keeper only opens markets you chose.");
+    process.exit(1);
+  }
   const keeper = keeperKey();
   const chain = new Chain(cfg, keeper, { scoreFeedOnThisCluster: cfg.scoreFeedCluster === cluster });
   log(`vantline keeper on ${cfg.label} as ${keeper.publicKey.toBase58()}${dryRun ? " (dry run)" : ""}`);
@@ -79,9 +95,14 @@ async function main() {
   const book = new ConsensusBook(2, 180_000);
   const engine = new Engine(chain, book, {
     dataDir: join(ROOT, "data"),
-    liquidityUsdc: Number(process.env.LIQUIDITY_USDC ?? (cluster === "mainnet" ? 0 : 100)),
-    inventoryUsdc: Number(process.env.INVENTORY_USDC ?? (cluster === "mainnet" ? 0 : 25)),
+    liquidityUsdc: Number(process.env.LIQUIDITY_USDC ?? (cluster === "mainnet" ? 2 : 100)),
+    inventoryUsdc: Number(process.env.INVENTORY_USDC ?? (cluster === "mainnet" ? 0.5 : 25)),
+    limits: mainnetLimits,
     leadSecs: 90 * 60,
+    // NFL games are days apart; on devnet open them a day early so there is always a football
+    // market to trade. Mainnet keeps the 90-minute default (longer markets cost nothing extra,
+    // but a pm-AMM's liquidity thins with the square root of time left).
+    leadSecsBySport: cluster === "devnet" ? { nfl: 26 * 3600 } : undefined,
     marketSecsAfterStart: Math.round(3.25 * 3600),
     challengeSecs: 30 * 60,
     dryRun,
