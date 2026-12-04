@@ -9,6 +9,7 @@
  *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba), where "soccer" means every soccer league
  *      Mainnet only: MAINNET_GAMES (required, unless MAINNET_POOLS=1), MAX_MARKETS (1), MIN_SOL (0.005)
  */
+import { LpShare } from "./lpshare";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Keypair } from "@solana/web3.js";
@@ -149,6 +150,7 @@ async function main() {
     // A weekend has dozens of matches open at once, so each gets a smaller pool.
     sizeBySport: cluster === "devnet" ? perSoccer({ liquidityUsdc: 40, inventoryUsdc: 10 }) : undefined,
     challengeSecs: 30 * 60,
+    lpShare: !cfg.realMoney && !dryRun ? new LpShare(chain, join(ROOT, "data"), log) : undefined,
     dryRun,
     log,
   });

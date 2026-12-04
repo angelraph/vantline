@@ -31,17 +31,17 @@ export default function Liquidity() {
             In an ordinary in-play pool, every score is a gift to whoever trades first. The price is stale for a few seconds and the pool sells the newly likely winner too cheaply. Over a game that can add up to most of the pool&apos;s edge.
           </p>
           <p>
-            Vantline moves the pool to the new fair price in the same transaction that records the score, using fee-free swaps between the two teams&apos; shares. The value that would have gone to a sniper goes to Vantline's keeper, which supplies the starting liquidity. Other providers don't receive a share of it yet. Each rebalance logs the amount on-chain, and the game page shows the running total.
+            Vantline moves the pool to the new fair price in the same transaction that records the score, using fee-free swaps between the two teams&apos; shares. The swaps come from the keeper's own shares, so the value that would have gone to a sniper lands in the keeper's wallet first. On devnet, every time that happens, each outside provider is credited with its share of the capture, in proportion to its share of the pool at that moment, and the keeper pays the total in USDC when the market settles, with a memo anyone can check. Joining late only earns from later moves. Each rebalance logs the amount on-chain, and the game page shows the running total.
           </p>
           <h2>Risks</h2>
           <ul>
-            <li>You can lose money. A pool ends the game holding mostly the losing team&apos;s shares, which are worth nothing. The trading fee goes to the protocol and the market creator, and the shield&apos;s gains go to the keeper, so neither makes up for that loss today.</li>
+            <li>You can lose money. A pool ends the game holding mostly the losing team&apos;s shares, which are worth nothing. The trading fee goes to the protocol and the market creator. Your share of the shield helps, but it may not cover that loss.</li>
             <li>The shield depends on the keeper being online. If it stops, scores stop updating and the pool behaves like an ordinary AMM until it&apos;s back.</li>
             <li>Smart contracts can have bugs. The pm-AMM program and Vantline&apos;s ScoreFeed program are open source, but neither has had a formal audit yet.</li>
           </ul>
-          <h2>Adding liquidity today</h2>
+          <h2>Adding liquidity</h2>
           <p>
-            During the beta, Vantline provides the starting liquidity for every market. You can add your own to any open market directly through the pm-AMM program (<code>deposit_liquidity</code>). A one-click deposit, a shared vault across all games and per-LP shield reporting are next on the list.
+            Vantline provides the starting liquidity for every market. To add your own, open any game and use Provide liquidity under the trade ticket: one tap deposits USDC (<code>deposit_liquidity</code> on the pm-AMM program), the panel shows your share and what it is worth, and you can withdraw while the market is open or collect after it settles. The shield share is paid on devnet only for now.
           </p>
         </Prose>
       </div>

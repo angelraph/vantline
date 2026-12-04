@@ -18,7 +18,7 @@ Vantline runs an in-play market for every NBA and NFL game, and for soccer in th
 2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
 3. logs how much value that rebalance captured in a memo.
 
-That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here the new price lands with the score, and the amount recaptured is auditable from chain. If the keeper is short of shares the move is partial and the next update finishes it. Today those gains go to the keeper wallet, which supplies the starting liquidity.
+That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here the new price lands with the score, and the amount recaptured is auditable from chain. If the keeper is short of shares the move is partial and the next update finishes it. Those gains land in the keeper wallet, which supplies the starting liquidity. On devnet, outside LPs (one-tap deposit on every game page) are credited with their pro-rata share of each capture at that moment and paid in USDC at settlement, with a `lpshare` memo (`keeper/src/lpshare.ts`).
 
 ## Repo layout
 

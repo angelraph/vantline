@@ -8,6 +8,7 @@ import type { GameView, HistoryItem } from "@/lib/types";
 import { ProbChart } from "@/components/ProbChart";
 import { ProofFeed } from "@/components/ProofFeed";
 import { PoolPanel } from "@/components/PoolPanel";
+import { LiquidityPanel } from "@/components/LiquidityPanel";
 import { TradePanel } from "@/components/TradePanel";
 import { LEAGUES, isSoccer } from "@vantline/model";
 import { LiveBadge, Score, TeamBadge, homeProbBps, opensText, progress, sideLabel, sideName, statusText } from "@/components/ui";
@@ -100,6 +101,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
           <div className="sticky top-24 space-y-4">
             <TradePanel g={g} onTraded={reload} initialSide={side} />
             <PoolPanel g={g} onDone={reload} />
+            <LiquidityPanel g={g} onDone={reload} />
             <ShareCard g={g} />
           </div>
         </aside>
@@ -132,6 +134,7 @@ export default function GamePage({ params }: { params: Promise<{ id: string }> }
             <div className="mx-auto my-2 h-1 w-10 rounded-full bg-line-2" />
             <TradePanel g={g} onTraded={reload} initialSide={side} />
             <div className="mt-3"><PoolPanel g={g} onDone={reload} /></div>
+            <div className="mt-3"><LiquidityPanel g={g} onDone={reload} /></div>
           </div>
         </div>
       )}

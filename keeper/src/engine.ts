@@ -8,6 +8,7 @@ import type { ConsensusBook, Consensus } from "./consensus";
 import type { FeedGame } from "./feeds/types";
 import { marketState, minOutput, quoteSwap } from "./pm-amm-helpers";
 import { shieldMove } from "./shield";
+import type { LpShare } from "./lpshare";
 
 /** YES pays only for "home": a draw settles the market to NO. */
 export type Outcome = "home" | "away" | "draw";
@@ -48,6 +49,8 @@ export interface GameRecord {
 }
 
 export interface EngineOptions {
+  /** Pays outside liquidity providers their share of the shield's captures (devnet). */
+  lpShare?: LpShare;
   dataDir: string;
   /** Liquidity per market (USDC, human units). */
   liquidityUsdc: number;
@@ -428,6 +431,7 @@ export class Engine {
       g.rebalances += 1;
     }
     this.save();
+    if (plan && plan.capturedValue > 0) await this.opt.lpShare?.accrue(market, plan.capturedValue).catch((e) => this.opt.log(`lp share ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`));
     // Also when the shield was skipped for lack of inventory: that is when a top-up matters most.
     if (wanted) await this.topUpInventory(g, market).catch((e) => this.opt.log(`top-up ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`));
     this.event("score", g, {
@@ -508,6 +512,8 @@ export class Engine {
     if (r.residualsSig) this.event("liquidity_recovered", g, { sig: r.residualsSig });
     if (r.claimSig) this.event("winnings_claimed", g, { sig: r.claimSig });
     for (const e of r.errors) this.opt.log(`recover ${g.key}: ${e}`);
+    const paid = await this.opt.lpShare?.pay(market, g.key).catch((e) => (this.opt.log(`lp share pay ${g.key}: ${String(e?.message ?? e).split(/\r?\n/)[0]}`), []));
+    if (paid?.length) this.event("lp_share_paid", g, { sigs: paid });
   }
 
   snapshot(): GameRecord[] {
