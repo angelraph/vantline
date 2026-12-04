@@ -1,0 +1,37 @@
+# Runs the devnet keeper. Each run lasts just under six hours (the job limit); the schedule keeps one
+# more run queued, and the concurrency group makes it wait for the current one, so there is always
+# exactly one keeper. State is saved, encrypted, to the keeper-state branch every two minutes.
+# Off until the repository variable KEEPER_ON is 1 (keeper/src/setup-server.ts --github).
+name: keeper
+on:
+  schedule:
+    - cron: "*/15 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: keeper-devnet
+  cancel-in-progress: false
+permissions:
+  contents: write
+jobs:
+  keeper:
+    if: vars.KEEPER_ON == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile --filter @vantline/keeper...
+      - name: Run keeper
+        env:
+          VANTLINE_BUNDLE: ${{ secrets.VANTLINE_BUNDLE }}
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+          DEVNET_RPC: ${{ secrets.DEVNET_RPC }}
+          SPORTS: nba,nfl,soccer
+          DATA_DIR: ${{ runner.temp }}/vt/state
+          KEYS_DIR: ${{ runner.temp }}/vt/keys
+          RUN_MINUTES: "345"
+        run: bash keeper/run-ci.sh

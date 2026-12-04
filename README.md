@@ -124,13 +124,15 @@ The keeper key is read from `keys/keeper-devnet.json` (created if missing). On d
 | `MAINNET_POOLS=1` / `NEXT_PUBLIC_MAINNET_POOLS=1` | keeper, web | Turns on player pools on mainnet |
 | `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
 
-### Running the keeper on a server
+### Running the keeper without a laptop
 
-The repo's `Dockerfile` and `railway.json` run the keeper with its keys and state on a volume mounted at `/data`, and a health check on `/health` (200 while the main loop has run in the last 90 seconds).
+`.github/workflows/keeper.yml` runs the devnet keeper on GitHub Actions in back-to-back runs of just under six hours. The schedule keeps one run queued and the concurrency group makes it wait, so exactly one keeper runs at a time. `keeper/run-ci.sh` restores the state from the `keeper-state` branch, where it is stored encrypted (it holds the Rewind answers), and saves it back every two minutes.
 
-1. Stop the keeper on the old machine, so its state is final and two keepers never run at once.
-2. `cd keeper && npx tsx src/setup-server.ts` packs the devnet keys and saved state into `keys/server-bundle.txt`. With `--railway` it also stores the bundle and the RPC settings as variables in the linked Railway service.
-3. Add a volume at `/data` and deploy. On first boot `src/boot.ts` unpacks the bundle; later boots keep the volume's own state.
+1. `cd keeper && npx tsx src/setup-server.ts --github` stores the keys, the RPC URL and the state key as repository secrets.
+2. `npx tsx src/setup-server.ts --cutover`, while no game is live: stops the local keeper, uploads its state and switches the workflow on (repository variable `KEEPER_ON=1`).
+3. `--back` switches it off and brings the state back to `data/`.
+
+The `Dockerfile` runs the same keeper on any container host, with keys and state on a volume at `/data` and a health check on `/health`.
 
 ### Building the program
 
