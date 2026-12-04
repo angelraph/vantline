@@ -1,0 +1,12 @@
+node_modules
+**/node_modules
+**/.next
+apps/web/src
+apps/web/public
+keys
+data
+.git
+.claude
+target
+programs
+*.log

@@ -124,6 +124,14 @@ The keeper key is read from `keys/keeper-devnet.json` (created if missing). On d
 | `MAINNET_POOLS=1` / `NEXT_PUBLIC_MAINNET_POOLS=1` | keeper, web | Turns on player pools on mainnet |
 | `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
 
+### Running the keeper on a server
+
+The repo's `Dockerfile` and `railway.json` run the keeper with its keys and state on a volume mounted at `/data`, and a health check on `/health` (200 while the main loop has run in the last 90 seconds).
+
+1. Stop the keeper on the old machine, so its state is final and two keepers never run at once.
+2. `cd keeper && npx tsx src/setup-server.ts` packs the devnet keys and saved state into `keys/server-bundle.txt`. With `--railway` it also stores the bundle and the RPC settings as variables in the linked Railway service.
+3. Add a volume at `/data` and deploy. On first boot `src/boot.ts` unpacks the bundle; later boots keep the volume's own state.
+
 ### Building the program
 
 Devnet only accepts SBPFv3 deployments, so the program is built with the Agave 4.x toolchain:

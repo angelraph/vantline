@@ -515,8 +515,11 @@ export async function gameHistory(cluster: Cluster, gamePdaStr: string, ttlMs = 
       fetch: (url, init) => fetch(url as any, { ...(init as any), signal: AbortSignal.timeout(4000) }) as any,
     });
     try {
-      for (let i = 0; i < Math.min(rest.length, 15) && Date.now() > backfillPausedUntil; i += 5) {
-        const batch = rest.slice(i, i + 5);
+      // A keyed RPC can take the whole backlog in one pass, so every server instance shows the same
+      // totals. The public endpoint gets a few per call.
+      const [max, step] = /api\.devnet\.solana\.com|api\.mainnet-beta\.solana\.com/.test(cfg.rpc) ? [15, 5] : [250, 25];
+      for (let i = 0; i < Math.min(rest.length, max) && Date.now() > backfillPausedUntil; i += step) {
+        const batch = rest.slice(i, i + step);
         const txs = await once.getTransactions(batch.map((s) => s.signature), { maxSupportedTransactionVersion: 0 });
         txs.forEach((tx, j) => {
           if (!tx) return;

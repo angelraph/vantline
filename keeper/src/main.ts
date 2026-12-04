@@ -6,12 +6,14 @@
  *   pnpm keeper -- --cluster mainnet  # requires MAINNET_KEEPER=1 and a funded keeper key
  *
  * Env: KEEPER_KEYPAIR (default keys/keeper-<cluster>.json), DEVNET_RPC / MAINNET_RPC,
+ *      DATA_DIR / KEYS_DIR (default <repo>/data, <repo>/keys), PORT (serves /health when set),
  *      LIQUIDITY_USDC (100; mainnet 2), INVENTORY_USDC (25; mainnet 0.5), SPORTS (nba), where "soccer" means every soccer league
  *      Mainnet only: MAINNET_GAMES (required, unless MAINNET_POOLS=1), MAX_MARKETS (1), MIN_SOL (0.005)
  */
 import { LpShare } from "./lpshare";
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { Keypair } from "@solana/web3.js";
 import { getClusterConfig, type Cluster } from "@vantline/config";
 import { ALL_SPORTS, REWIND, SOCCER_SPORTS, isSoccer, isSport } from "@vantline/model";
@@ -25,6 +27,9 @@ import { fetchEspn } from "./feeds/espn";
 import { SoccerPoller } from "./soccer-poll";
 
 const ROOT = join(__dirname, "..", "..");
+// On a server both folders sit on a persistent volume; locally they are <repo>/data and <repo>/keys.
+const DATA = process.env.DATA_DIR ?? join(ROOT, "data");
+const KEYS = process.env.KEYS_DIR ?? join(ROOT, "keys");
 const args = process.argv.slice(2);
 const flag = (n: string) => args.includes(`--${n}`);
 const opt = (n: string, d?: string) => {
@@ -61,9 +66,9 @@ function log(msg: string, extra?: Record<string, unknown>) {
 }
 
 function keeperKey(): Keypair {
-  const path = process.env.KEEPER_KEYPAIR ?? join(ROOT, "keys", `keeper-${cluster}.json`);
+  const path = process.env.KEEPER_KEYPAIR ?? join(KEYS, `keeper-${cluster}.json`);
   if (!existsSync(path)) {
-    mkdirSync(join(ROOT, "keys"), { recursive: true });
+    mkdirSync(KEYS, { recursive: true });
     const kp = Keypair.generate();
     writeFileSync(path, JSON.stringify([...kp.secretKey]));
     log(`generated new keeper key ${kp.publicKey.toBase58()} at ${path}`);
@@ -76,9 +81,9 @@ function keeperKey(): Keypair {
  * Two keepers on one wallet fight over sequence numbers. The running one refreshes this file every
  * loop; a file that is stale, or whose process is gone, is taken over.
  */
-const LOCK = join(ROOT, "data", `keeper-${cluster}.lock`);
+const LOCK = join(DATA, `keeper-${cluster}.lock`);
 function takeLock(): boolean {
-  mkdirSync(join(ROOT, "data"), { recursive: true });
+  mkdirSync(DATA, { recursive: true });
   if (existsSync(LOCK) && Date.now() - statSync(LOCK).mtimeMs < 60_000) {
     const pid = Number(readFileSync(LOCK, "utf8"));
     try {
@@ -134,7 +139,7 @@ async function main() {
 
   const book = new ConsensusBook(2, 180_000);
   const engine = new Engine(chain, book, {
-    dataDir: join(ROOT, "data"),
+    dataDir: DATA,
     liquidityUsdc: Number(process.env.LIQUIDITY_USDC ?? (cluster === "mainnet" ? 2 : 100)),
     inventoryUsdc: Number(process.env.INVENTORY_USDC ?? (cluster === "mainnet" ? 0.5 : 25)),
     limits: mainnetLimits,
@@ -150,12 +155,12 @@ async function main() {
     // A weekend has dozens of matches open at once, so each gets a smaller pool.
     sizeBySport: cluster === "devnet" ? perSoccer({ liquidityUsdc: 40, inventoryUsdc: 10 }) : undefined,
     challengeSecs: 30 * 60,
-    lpShare: !cfg.realMoney && !dryRun ? new LpShare(chain, join(ROOT, "data"), log) : undefined,
+    lpShare: !cfg.realMoney && !dryRun ? new LpShare(chain, DATA, log) : undefined,
     dryRun,
     log,
   });
 
-  const pools = cfg.pools && !dryRun ? new PoolKeeper(chain, book, { dataDir: join(ROOT, "data"), depositLamports: cfg.poolDepositLamports, challengeSecs: 30 * 60, log }) : null;
+  const pools = cfg.pools && !dryRun ? new PoolKeeper(chain, book, { dataDir: DATA, depositLamports: cfg.poolDepositLamports, challengeSecs: 30 * 60, log }) : null;
 
   startRewind();
 
@@ -190,6 +195,7 @@ async function main() {
   // eslint-disable-next-line no-constant-condition
   while (true) {
     const started = Date.now();
+    lastLoop = started;
     if (!dryRun) writeFileSync(LOCK, String(process.pid));
     void pollCbs();
     for (const p of soccerPollers) void p.poll();
@@ -208,12 +214,12 @@ async function main() {
 
 /** Rewind needs its own wallet (src/rewind-setup.ts) and its game library (src/rewind-library.ts). */
 function startRewind() {
-  const key = join(ROOT, "keys", "rewind-devnet.json");
-  const library = join(ROOT, "data", "rewind-library.json");
+  const key = join(KEYS, "rewind-devnet.json");
+  const library = join(DATA, "rewind-library.json");
   if (cluster !== "devnet" || dryRun || !existsSync(key) || !existsSync(library)) return;
   const chain = new Chain(cfg, loadKeypair(key), { scoreFeedOnThisCluster: false });
   const rewind = new RewindKeeper(chain, JSON.parse(readFileSync(library, "utf8")), {
-    dataDir: join(ROOT, "data"),
+    dataDir: DATA,
     liquidityUsdc: REWIND.liquidityUsdc,
     inventoryUsdc: 120,
     maxPerDay: Number(process.env.REWIND_PER_DAY ?? 40),
@@ -222,6 +228,19 @@ function startRewind() {
   });
   setInterval(() => void rewind.tick(), 700);
   log(`rewind ready as ${chain.keeper.publicKey.toBase58()}`);
+}
+
+/**
+ * Health check for a hosting platform: 200 while the main loop has run in the last 90 seconds.
+ * A stuck loop returns 503, so the platform restarts the container.
+ */
+let lastLoop = Date.now();
+if (process.env.PORT) {
+  createServer((req, res) => {
+    const ago = Math.round((Date.now() - lastLoop) / 1000);
+    res.writeHead(ago < 90 ? 200 : 503, { "content-type": "application/json" });
+    res.end(JSON.stringify({ ok: ago < 90, cluster, lastLoopSecsAgo: ago, uptimeSecs: Math.round(process.uptime()) }));
+  }).listen(Number(process.env.PORT));
 }
 
 // RPC clients can reject from internal callbacks (e.g. a 429 during confirmation) outside any
