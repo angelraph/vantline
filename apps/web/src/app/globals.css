@@ -73,7 +73,7 @@ body { font-family: var(--font-inter), ui-sans-serif, system-ui; -webkit-font-sm
 }
 
 /* wallet adapter */
-.wallet-adapter-button { height: 36px !important; font-size: 13px !important; border-radius: 10px !important; padding: 0 14px !important; background: var(--panel-2) !important; border: 1px solid var(--line) !important; font-family: inherit !important; font-weight: 600 !important; }
+.wallet-adapter-button { height: 36px !important; font-size: 13px !important; border-radius: 10px !important; padding: 0 14px !important; background: var(--panel-2) !important; border: 1px solid var(--line) !important; font-family: inherit !important; font-weight: 600 !important; white-space: nowrap; flex-shrink: 0; }
 .wallet-adapter-button:not([disabled]):hover { background: var(--panel-3) !important; }
 .wallet-adapter-modal-wrapper { background: var(--panel) !important; border: 1px solid var(--line) !important; }
 
