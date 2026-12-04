@@ -69,7 +69,9 @@ export default function RewindPage() {
   const last = round?.updates.at(-1);
   const score = round?.final ?? last ?? round?.start;
   const clock = round ? (round.final ? 0 : rewindClock(now, round.playStart)) : REWIND.gameSecs;
-  const priceBps = round?.market.priceBps ?? 5000;
+  // A market that has just opened reads 0 until the keeper funds its pool; show the opening line until then.
+  const unfunded = round && !round.market.resolved && !round.market.poolUsdc;
+  const priceBps = round ? (unfunded ? last?.fairBps ?? round.start.fairBps : round.market.priceBps) : 5000;
 
   const g: GameView | null = round && score ? {
     gameId: `rewind-${round.id}`, sport: "nba",
@@ -77,7 +79,7 @@ export default function RewindPage() {
     homeLogo: round.final && logo(round.final.home), awayLogo: round.final && logo(round.final.away),
     startTs: round.openTs, status: round.market.resolved ? "final" : "live", period: 4, clock: mmss(clock), clockSecs: clock,
     homeScore: score.h, awayScore: score.a, homeSpread: 0, fairBps: last?.fairBps ?? round.start.fairBps, homeColor: HOME, awayColor: AWAY,
-    homeLines: [], awayLines: [], market: round.market,
+    homeLines: [], awayLines: [], market: { ...round.market, priceBps },
   } : null;
 
   if (cluster === "mainnet") {
