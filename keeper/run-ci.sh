@@ -21,7 +21,11 @@ save() {
   blob=$(git hash-object -w "$ENC")
   tree=$(printf '100644 blob %s\tstate.enc\n' "$blob" | git mktree)
   commit=$(GIT_AUTHOR_NAME=vantline-keeper GIT_AUTHOR_EMAIL=keeper@vantline.invalid GIT_COMMITTER_NAME=vantline-keeper GIT_COMMITTER_EMAIL=keeper@vantline.invalid git commit-tree "$tree" -m "keeper state")
-  git push -q -f origin "$commit:refs/heads/keeper-state" || echo "state push failed"
+  for try in 1 2 3; do
+    git push -q -f origin "$commit:refs/heads/keeper-state" && return
+    sleep $((try * 5))
+  done
+  echo "state push failed"
 }
 
 timeout --signal=TERM "${RUN_MINUTES:-345}m" npx tsx src/main.ts --cluster devnet &

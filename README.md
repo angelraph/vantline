@@ -126,7 +126,7 @@ The keeper key is read from `keys/keeper-devnet.json` (created if missing). On d
 
 ### Running the keeper without a laptop
 
-`.github/workflows/keeper.yml` runs the devnet keeper on GitHub Actions in back-to-back runs of just under six hours. The schedule keeps one run queued and the concurrency group makes it wait, so exactly one keeper runs at a time. `keeper/run-ci.sh` restores the state from the `keeper-state` branch, where it is stored encrypted (it holds the Rewind answers), and saves it back every two minutes.
+`.github/workflows/keeper.yml` runs the devnet keeper on GitHub Actions in back-to-back runs of just under six hours. Each run first queues the next one, and the concurrency group holds it until the current run ends, so there is no gap and exactly one keeper runs at a time. `keeper-watchdog.yml` checks every ten minutes and starts a run only if none is running or queued. `keeper/run-ci.sh` restores the state from the `keeper-state` branch, where it is stored encrypted (it holds the Rewind answers), and saves it back every two minutes.
 
 1. `cd keeper && npx tsx src/setup-server.ts --github` stores the keys, the RPC URL and the state key as repository secrets.
 2. `npx tsx src/setup-server.ts --cutover`, while no game is live: stops the local keeper, uploads its state and switches the workflow on (repository variable `KEEPER_ON=1`).

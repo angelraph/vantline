@@ -1,0 +1,25 @@
+# Starts the keeper if no keeper run is running or queued (for example after GitHub drops a run).
+# It never touches a running keeper, so it can't cancel anything.
+name: keeper-watchdog
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+permissions:
+  actions: write
+jobs:
+  check:
+    if: vars.KEEPER_ON == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          busy=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow keeper.yml --limit 10 --json status -q '[.[] | select(.status != "completed")] | length')
+          if [ "$busy" = "0" ]; then
+            echo "no keeper run is active or queued: starting one"
+            gh workflow run keeper.yml --repo "$GITHUB_REPOSITORY" --ref main
+          else
+            echo "keeper is running ($busy active or queued)"
+          fi
