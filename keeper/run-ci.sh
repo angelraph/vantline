@@ -26,10 +26,17 @@ save() {
 
 timeout --signal=TERM "${RUN_MINUTES:-345}m" npx tsx src/main.ts --cluster devnet &
 KEEPER=$!
+# Mainnet runs player pools only: users pay to open and fund them; this keeper launches and settles them.
+MAINNET=
+if [ "${MAINNET_ON:-1}" = "1" ] && [ -f "$KEYS_DIR/keeper-mainnet.json" ]; then
+  MAINNET_KEEPER=1 MAINNET_POOLS=1 timeout --signal=TERM "${RUN_MINUTES:-345}m" npx tsx src/main.ts --cluster mainnet 2>&1 | sed -u 's/^/[mainnet] /' &
+  MAINNET=$!
+fi
 while kill -0 "$KEEPER" 2>/dev/null; do
   sleep 120
   save
 done
 wait "$KEEPER"
+[ -n "$MAINNET" ] && wait "$MAINNET"
 save
 echo "run finished; the next queued run takes over"

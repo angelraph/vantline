@@ -94,7 +94,7 @@ export default function Markets() {
 
       {cfg.realMoney && (
         <div className="mt-6 rounded-xl border border-warn/30 bg-warn/5 p-4 text-[13px] text-warn">
-          Mainnet uses real USDC from your own wallet. {cfg.keeperLive ? "The score shield is active." : "Mainnet markets open only for featured games while the keeper is funded. Scores are proven on the Vantline ScoreFeed on devnet."}
+          Mainnet uses real USDC from your own wallet. {cfg.keeperLive ? "The score shield is active." : cfg.pools ? "Open or join a player pool on any game: everyone stakes their own USDC, the winning side splits the pot, and if the pool never starts every stake is refunded." : "Mainnet markets open only for featured games while the keeper is funded. Scores are proven on the Vantline ScoreFeed on devnet."}
         </div>
       )}
 

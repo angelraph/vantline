@@ -17,8 +17,8 @@ import { gzipSync } from "node:zlib";
 
 const ROOT = dirname(resolve(__dirname, execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: __dirname, encoding: "utf8" }).trim()));
 const REPO = "angelraph/vantline";
-const KEY_FILES = ["keeper-devnet.json", "rewind-devnet.json"];
-const DATA_FILES = ["games-devnet.json", "pools-devnet.json", "rewind-devnet.json", "rewind-library.json", "rewind-own-wallets.json", "lpshare-devnet.json"];
+const KEY_FILES = ["keeper-devnet.json", "rewind-devnet.json", "keeper-mainnet.json"];
+const DATA_FILES = ["games-devnet.json", "pools-devnet.json", "games-mainnet.json", "pools-mainnet.json", "rewind-devnet.json", "rewind-library.json", "rewind-own-wallets.json", "lpshare-devnet.json"];
 const OPENSSL = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/openssl.exe" : "openssl";
 const arg = (n: string) => process.argv.includes(`--${n}`);
 

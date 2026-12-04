@@ -51,6 +51,11 @@ const PUBLIC = {
   mainnetPools: process.env.NEXT_PUBLIC_MAINNET_POOLS || undefined,
 };
 
+function heliusMainnet(): string | undefined {
+  const d = env("DEVNET_RPC");
+  return d && /^https:\/\/devnet\.helius-rpc\.com\//.test(d) ? d.replace("://devnet.", "://mainnet.") : undefined;
+}
+
 export const PM_AMM_PROGRAM = "GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y";
 export const SCOREFEED_DEVNET = "5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3";
 
@@ -66,7 +71,9 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
     return {
       cluster,
       label: "Mainnet",
-      rpc: env("MAINNET_RPC") ?? PUBLIC.mainnetRpc ?? "https://api.mainnet-beta.solana.com",
+      // The public mainnet RPC refuses browsers (403), so the site uses PublicNode there. The server and
+      // keeper use MAINNET_RPC, or the same Helius key as DEVNET_RPC, which covers both clusters.
+      rpc: env("MAINNET_RPC") ?? heliusMainnet() ?? PUBLIC.mainnetRpc ?? "https://solana-rpc.publicnode.com",
       pmAmmProgram: PM_AMM_PROGRAM,
       usdcMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
       scoreFeedProgram: feed ?? SCOREFEED_DEVNET,
@@ -76,7 +83,8 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
       keeperLive: (PUBLIC.mainnetKeeper ?? env("MAINNET_KEEPER")) === "1",
       keeper: "76BmPkrYYyrPJrzX9adtn3p8dYbn1zf1TZUMVdXVnoiM",
       rewindWallet: null,
-      pools: (PUBLIC.mainnetPools ?? env("MAINNET_POOLS")) === "1",
+      // Player pools are on unless switched off with 0. The keeper still needs MAINNET_KEEPER=1 to run.
+      pools: (PUBLIC.mainnetPools ?? env("MAINNET_POOLS") ?? "1") === "1",
       poolDepositLamports: 35_000_000,
       explorerTx: s.tx,
       explorerAccount: s.acct,
