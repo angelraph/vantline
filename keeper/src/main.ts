@@ -224,6 +224,8 @@ function startRewind() {
     inventoryUsdc: 120,
     maxPerDay: Number(process.env.REWIND_PER_DAY ?? 40),
     minSolLamports: 0.08e9,
+    twin: process.env.REWIND_ARENA !== "0",
+    sniperDelaySecs: Number(process.env.SNIPER_DELAY ?? 6),
     log,
   });
   setInterval(() => void rewind.tick(), 700);

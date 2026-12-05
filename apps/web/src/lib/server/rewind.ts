@@ -31,6 +31,39 @@ export interface RewindRound {
   updates: RewindUpdate[];
   market: MarketView;
   final?: { sig: string; h: number; a: number; gameId: string; date: string; home: string; away: string; salt: string; events: string; capUsdc: number };
+  /** The Shield Arena: an unshielded twin of the same round, and what the house sniper took from each pool. */
+  arena?: RewindArena;
+}
+
+export interface ArenaSnipe {
+  sig: string;
+  ts: number;
+  /** Score update it followed. */
+  n: number;
+  pool: "open" | "shield";
+  fairBps: number;
+  /** Value taken at the fair price, after the fee. */
+  edgeUsdc: number;
+  inUsdc: number;
+  dir: string;
+}
+
+export interface RewindArena {
+  twin: MarketView;
+  sniper: string;
+  snipes: ArenaSnipe[];
+  takenOpenUsdc: number;
+  takenShieldUsdc: number;
+  /** Times the sniper checked both pools. */
+  looks: number;
+}
+
+export interface ArenaTotals {
+  rounds: number;
+  looks: number;
+  takenOpenUsdc: number;
+  takenShieldUsdc: number;
+  last: { id: number; sig: string; takenOpenUsdc: number; takenShieldUsdc: number }[];
 }
 
 export interface RewindView {
@@ -46,9 +79,9 @@ type Rec = { sig: string; ts: number; j: Record<string, any> };
 const read = new Map<string, Rec | null>();
 
 /** The Rewind wallet's signed records, oldest first. */
-async function records(): Promise<Rec[]> {
+async function records(limit = 300): Promise<Rec[]> {
   const wallet = cfg.rewindWallet!;
-  const sigs = await conn("devnet").getSignaturesForAddress(new PublicKey(wallet), { limit: 150 });
+  const sigs = await conn("devnet").getSignaturesForAddress(new PublicKey(wallet), { limit });
   const out: Rec[] = [];
   const seen = new Set<string>();
   for (const s of sigs.reverse()) {
@@ -64,7 +97,7 @@ async function records(): Promise<Rec[]> {
     seen.add(body!);
     out.push(r);
   }
-  for (const k of read.keys()) if (read.size > 2000) read.delete(k);
+  for (const k of read.keys()) if (read.size > 3000) read.delete(k);
   return out;
 }
 
@@ -96,10 +129,39 @@ export async function rewindView(): Promise<RewindView> {
         market: await marketView(open.j.m),
         final: f && { sig: f.sig, h: f.j.h, a: f.j.a, gameId: f.j.g, date: f.j.d, home: f.j.hm, away: f.j.aw, salt: f.j.x, events: f.j.ev, capUsdc: f.j.cap / 1e6 },
       };
+      if (open.j.tw) round.arena = await arenaView(open.j.tw, open.j.sn, mine, f?.j);
     }
     return { round, board: { players: board?.pl ?? 0, top: (board?.top ?? []).map(([wallet, c, rounds]: [string, number, number]) => ({ wallet, pnlUsdc: c / 100, rounds })) } };
   });
   return { now: Date.now() / 1000, ...v };
+}
+
+async function arenaView(twin: string, sniper: string, mine: Rec[], final?: Record<string, any>): Promise<RewindArena> {
+  const snipes: ArenaSnipe[] = mine.filter((r) => r.j.t === "snipe").map(({ sig, ts, j }) => ({
+    sig, ts, n: j.n, pool: j.pool === "shield" ? "shield" : "open", fairBps: j.f, edgeUsdc: j.e / 1e6, inUsdc: j.in / 1e6, dir: j.d,
+  }));
+  const taken = (p: string) => snipes.filter((x) => x.pool === p).reduce((n, x) => n + x.edgeUsdc, 0);
+  return {
+    twin: await marketView(twin).catch(() => ({ address: twin, priceBps: 0, endTs: 0, resolved: false, winner: null, secondsLeft: 0, poolUsdc: 0 })),
+    sniper, snipes,
+    takenOpenUsdc: final ? final.to / 1e6 : taken("open"),
+    takenShieldUsdc: final ? final.ts / 1e6 : taken("shield"),
+    looks: final?.lk ?? new Set(snipes.map((x) => x.n)).size,
+  };
+}
+
+/** Everything the house sniper has taken, open pools against shielded ones, across recent rounds. */
+export async function arenaTotals(): Promise<ArenaTotals> {
+  return cached("arena-totals", 20_000, async () => {
+    const fin = (await records(1000)).filter((r) => r.j.t === "final" && r.j.tw);
+    return {
+      rounds: fin.length,
+      looks: fin.reduce((n, r) => n + (r.j.lk ?? 0), 0),
+      takenOpenUsdc: fin.reduce((n, r) => n + (r.j.to ?? 0), 0) / 1e6,
+      takenShieldUsdc: fin.reduce((n, r) => n + (r.j.ts ?? 0), 0) / 1e6,
+      last: fin.slice(-8).reverse().map((r) => ({ id: r.j.rw, sig: r.sig, takenOpenUsdc: (r.j.to ?? 0) / 1e6, takenShieldUsdc: (r.j.ts ?? 0) / 1e6 })),
+    };
+  });
 }
 
 export interface RewindResult {

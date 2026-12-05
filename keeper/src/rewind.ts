@@ -9,6 +9,7 @@ import {
 import type { Chain } from "./chain";
 import { minOutput, quoteSwap } from "./pm-amm-helpers";
 import { shieldMove, type ShieldMove } from "./shield";
+import { HouseSniper, type SnipeResult } from "./sniper";
 
 interface Round {
   id: number;
@@ -31,6 +32,15 @@ interface Round {
   revealed?: boolean;
   refills?: number;
   captured: number;
+  /** The unshielded twin pool for the Shield Arena: same game, same opening price, no shield. Empty if it couldn't open. */
+  twin?: string;
+  /** The house sniper fires at this time, against this fair price, after a score. */
+  snipeAt?: number;
+  snipeFair?: number;
+  /** What the sniper took from each pool (raw USDC, valued at fair price) and how many scores it checked. */
+  takenOpen?: number;
+  takenShield?: number;
+  looks?: number;
 }
 
 interface State {
@@ -53,6 +63,10 @@ export interface RewindOptions {
   maxPerDay: number;
   /** Stop opening rounds below this balance. */
   minSolLamports: number;
+  /** Open an unshielded twin pool next to each round (the Shield Arena). */
+  twin?: boolean;
+  /** Seconds after a score before the house sniper trades, so a person gets the first shot. */
+  sniperDelaySecs?: number;
   log: (msg: string, extra?: Record<string, unknown>) => void;
 }
 
@@ -70,9 +84,11 @@ export class RewindKeeper {
   private lastPoll = 0;
   private retryAt = 0;
   private said = "";
+  private sniper: HouseSniper | null;
 
   constructor(private chain: Chain, private library: RewindScript[], private opt: RewindOptions) {
     if (chain.cfg.realMoney) throw new Error("Rewind is for test money only: the keeper knows how each game ends");
+    this.sniper = opt.twin ? new HouseSniper(chain) : null;
     this.file = join(opt.dataDir, "rewind-devnet.json");
     if (existsSync(this.file)) this.st = JSON.parse(readFileSync(this.file, "utf8"));
     else this.st.servedTs = Math.floor(Date.now() / 1000);
@@ -89,7 +105,10 @@ export class RewindKeeper {
       const r = this.st.round;
       if (!r) await this.waitForRequest(now);
       else if (!r.announced) await this.open(r);
-      else if (now < r.endTs!) await this.play(r, now);
+      else if (now < r.endTs!) {
+        if (r.snipeAt && now >= r.snipeAt) await this.snipe(r, now);
+        else await this.play(r, now);
+      }
       else await this.finish(r, now);
     } catch (e) {
       this.opt.log(`rewind: ${brief(e)}`);
@@ -132,6 +151,7 @@ export class RewindKeeper {
     if (this.st.day !== day) Object.assign(this.st, { day, today: 0 });
     if (this.st.today >= this.opt.maxPerDay) return "daily limit reached";
     if ((await this.chain.connection.getBalance(this.chain.keeper.publicKey)) < this.opt.minSolLamports) return "low on devnet SOL";
+    // The arena pool and the sniper's float come out of what's left; without them the round still runs.
     if ((await this.chain.usdcBalance()) < (this.opt.liquidityUsdc + 2 * this.opt.inventoryUsdc) * 1e6) return "low on test USDC";
     return null;
   }
@@ -154,6 +174,7 @@ export class RewindKeeper {
       r.playStart = r.endTs! - REWIND.tailSecs - REWIND.playSecs;
       this.save();
     }
+    if (this.sniper && r.twin === undefined) await this.openTwin(r);
     if (Date.now() / 1000 > r.playStart!) {
       r.announced = r.missed = true;
       this.save();
@@ -162,10 +183,64 @@ export class RewindKeeper {
     const market = new PublicKey(r.market!);
     const { h, a } = r.script.events[0];
     await this.stock(r, market).catch((e) => this.opt.log(`rewind ${r.id} stock: ${brief(e)}`));
-    const sig = await chain.send([chain.ixMemo({ v: 3, rw: r.id, t: "open", m: r.market, k: this.commit(r), p0: r.playStart, e: r.endTs, h, a, f: r.lastFairBps })], [], 400_000);
+    const sig = await chain.send([chain.ixMemo({ v: 3, rw: r.id, t: "open", m: r.market, k: this.commit(r), p0: r.playStart, e: r.endTs, h, a, f: r.lastFairBps, ...(r.twin ? { tw: r.twin, sn: this.sniper?.address } : {}) })], [], 400_000);
     r.announced = true;
     this.save();
     this.opt.log(`rewind ${r.id} open`, { market: r.market, sig });
+  }
+
+  /**
+   * The Shield Arena's other pool: the same game at the same opening price and size, which never gets
+   * a shield move. If funds are short the round goes ahead without it.
+   */
+  private async openTwin(r: Round) {
+    const chain = this.chain;
+    const name = `Vantline Rewind ${r.id} open`;
+    try {
+      const found = await chain.findOwnMarket(name);
+      if (found) r.twin = found.market;
+      else {
+        const sol = await chain.connection.getBalance(chain.keeper.publicKey);
+        if (sol < this.opt.minSolLamports + 40_000_000) {
+          r.twin = "";
+          this.opt.log(`rewind ${r.id}: no arena pool, low on devnet SOL`);
+        } else {
+          const res = await chain.pm.send.createMarket({ name, durationSecs: REWIND_MARKET_SECS, initialPriceBps: r.lastFairBps, depositUsdc: this.opt.liquidityUsdc });
+          r.twin = res.marketPda;
+        }
+      }
+      this.save();
+      if (r.twin) await this.sniper!.fund();
+    } catch (e) {
+      r.twin = "";
+      this.save();
+      this.opt.log(`rewind ${r.id} arena pool: ${brief(e)}`);
+    }
+  }
+
+  /**
+   * The house sniper, a few seconds after a score: the same trade against both pools. Whatever it can
+   * take is what that pool was giving away; each trade and its value at the fair price is recorded.
+   */
+  private async snipe(r: Round, now: number) {
+    const fairBps = r.snipeFair!;
+    Object.assign(r, { snipeAt: undefined, looks: (r.looks ?? 0) + 1 });
+    this.save();
+    const pools = [["open", r.twin!], ["shield", r.market!]] as const;
+    const memo = (pool: string) => (x: SnipeResult) => this.chain.ixMemo({ v: 3, rw: r.id, t: "snipe", n: r.seq, pool, f: fairBps, e: x.edge, in: x.amountIn, d: x.direction });
+    for (const [pool, market] of pools) {
+      if (!market) continue;
+      try {
+        const res = await this.sniper!.snipe(new PublicKey(market), fairBps / 10_000, Math.floor(now), memo(pool));
+        if (!res.sig) continue;
+        if (pool === "open") r.takenOpen = (r.takenOpen ?? 0) + res.edge;
+        else r.takenShield = (r.takenShield ?? 0) + res.edge;
+        this.save();
+        this.opt.log(`rewind ${r.id} sniper took ${(res.edge / 1e6).toFixed(3)} from the ${pool} pool`, { sig: res.sig });
+      } catch (e) {
+        this.opt.log(`rewind ${r.id} sniper (${pool}): ${brief(e)}`);
+      }
+    }
   }
 
   /** Both shield swaps in one transaction, so players never see the price between them. */
@@ -198,6 +273,7 @@ export class RewindKeeper {
     const sig = await chain.send([...shield.ixs, chain.ixMemo(memo)], [], shield.plan ? 1_300_000 : 400_000);
     Object.assign(r, { seq: r.seq + 1, lastH: s.h, lastA: s.a, lastC: c, lastFairBps: fairBps, lastPostTs: now });
     if (shield.plan) r.captured += Math.max(0, shield.plan.capturedValue);
+    if (scored && r.twin) Object.assign(r, { snipeAt: now + (this.opt.sniperDelaySecs ?? 4), snipeFair: fairBps });
     this.save();
     await this.refill(r, shield, fairBps, now);
     this.opt.log(`rewind ${r.id} ${c}s ${s.a}-${s.h} fair ${fairBps}`, { sig, cap: shield.plan ? +(shield.plan.capturedValue / 1e6).toFixed(3) : undefined, lag: +(Date.now() / 1000 - now).toFixed(1) });
@@ -235,26 +311,38 @@ export class RewindKeeper {
       r.resolved = true;
       this.save();
     }
+    const twin = r.twin ? new PublicKey(r.twin) : null;
+    if (twin && !(await chain.pm.fetchMarket(twin))?.resolved) {
+      try {
+        await chain.pm.send.resolveMarket(twin, homeWon ? "yes" : "no");
+      } catch (e) {
+        if (/not expired/i.test(brief(e)) && now < r.endTs! + 90) return void (this.retryAt = now + 1);
+        this.opt.log(`rewind ${r.id} arena resolve: ${brief(e)}`);
+      }
+    }
     if (r.missed) {
       this.st.round = undefined;
       this.st.servedTs = Math.floor(Date.now() / 1000);
       this.save();
+      if (twin) await chain.recoverSettled(twin);
       return void (await chain.recoverSettled(market));
     }
     if (!r.revealed) {
       const { gameId, date, home, away, events } = r.script;
-      await chain.send([chain.ixMemo({ v: 3, rw: r.id, t: "final", h: last.h, a: last.a, g: gameId, d: date, hm: home, aw: away, x: r.salt, cap: Math.round(r.captured), ev: packEvents(events) })], [], 600_000);
+      await chain.send([chain.ixMemo({ v: 3, rw: r.id, t: "final", h: last.h, a: last.a, g: gameId, d: date, hm: home, aw: away, x: r.salt, cap: Math.round(r.captured), ev: packEvents(events),
+        ...(r.twin ? { tw: r.twin, to: r.takenOpen ?? 0, ts: r.takenShield ?? 0, lk: r.looks ?? 0 } : {}) })], [], 600_000);
       r.revealed = true;
       this.save();
       this.opt.log(`rewind ${r.id} final ${away} ${last.a}-${last.h} ${home}`);
     }
-    const trades = await this.trades(market, r.endTs!);
+    const trades = [...await this.trades(market, r.endTs!), ...(twin ? await this.trades(twin, r.endTs! + 30) : [])];
     const results = rewindResults(trades, homeWon);
     for (const x of results) {
       const [pnl, n] = this.st.players[x.wallet] ?? [0, 0];
       this.st.players[x.wallet] = [pnl + x.pnl, n + 1];
     }
     const ours = this.ownWallets();
+    if (this.sniper) ours.add(this.sniper.address);
     const players = Object.entries(this.st.players).filter(([w]) => !ours.has(w));
     const top = [...players].sort((a, b) => b[1][0] - a[1][0]).slice(0, 8).map(([w, [p, n]]) => [w, Math.round(p / 1e4), n]);
     // The round is over even if this last record fails to land; the totals are saved and go out with the next one.
@@ -263,8 +351,11 @@ export class RewindKeeper {
     this.save();
     await chain.send([chain.ixMemo({ v: 3, rw: r.id, t: "board", n: results.filter((x) => !ours.has(x.wallet)).length, pl: players.length, top })], [], 600_000)
       .catch((e) => this.opt.log(`rewind ${r.id} board: ${brief(e)}`));
-    const rec = await chain.recoverSettled(market);
-    for (const e of rec.errors) this.opt.log(`rewind ${r.id} recover: ${e}`);
+    for (const m of twin ? [market, twin] : [market]) {
+      const rec = await chain.recoverSettled(m);
+      for (const e of rec.errors) this.opt.log(`rewind ${r.id} recover: ${e}`);
+      if (twin && this.sniper) await this.sniper.claim(m).catch((e) => this.opt.log(`rewind ${r.id} sniper claim: ${brief(e)}`));
+    }
   }
 
   /** Wallets used for our own testing, listed in data/rewind-own-wallets.json. They are never counted as players. */

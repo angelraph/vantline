@@ -9,6 +9,7 @@ import type { GameView } from "@/lib/types";
 import { useCluster } from "@/lib/cluster";
 import { useTrader } from "@/lib/trading";
 import { TradePanel } from "@/components/TradePanel";
+import { ArenaPanel } from "@/components/ArenaPanel";
 import { CountUp, Score, TeamBadge } from "@/components/ui";
 import { pct, short, usd } from "@/lib/format";
 
@@ -107,6 +108,7 @@ export default function RewindPage() {
           </div>
           <div className="space-y-5 lg:col-start-2 lg:row-span-2 lg:row-start-1">
             <TradePanel key={round.id} g={g} slippageBps={500} pollMs={4000} onTraded={() => void reload.current()} />
+            {round.arena && <ArenaPanel key={`arena-${round.id}`} round={round} now={now} onTraded={() => void reload.current()} />}
             {round.market.resolved && <MyResult market={round.market.address} />}
             <Leaders board={view!.board} />
           </div>

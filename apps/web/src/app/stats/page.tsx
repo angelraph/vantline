@@ -1,6 +1,8 @@
 "use client";
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { useStats } from "@/lib/useGames";
+import type { ArenaTotals } from "@/lib/server/rewind";
 import { useCluster } from "@/lib/cluster";
 import { getClusterConfig } from "@vantline/config";
 import { CountUp } from "@/components/ui";
@@ -43,6 +45,7 @@ export default function Stats() {
         </a>
       </div>
 
+      <LiveAB />
       <ReplayReport />
 
       <h2 className="mt-12 text-[18px] font-bold">Latest on-chain activity</h2>
@@ -57,6 +60,47 @@ export default function Stats() {
             <Link href={`/game/${r.gameId}`} className="min-w-0 flex-1 truncate font-semibold hover:underline">{r.label}</Link>
             {r.capUsdc !== undefined && <span className="tabular hidden text-up sm:inline">+{usd(r.capUsdc)} to LPs</span>}
             <a href={proof.explorerTx(r.sig)} target="_blank" rel="noreferrer" className="shrink-0 text-[12px] text-muted hover:text-text">{r.ts ? ago(r.ts) : "tx"} ↗</a>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** The Shield Arena, measured: what the same house sniper took from open twins and from shielded pools. */
+function LiveAB() {
+  const [a, setA] = useState<ArenaTotals | null>(null);
+  useEffect(() => {
+    fetch("/api/arena").then((r) => (r.ok ? r.json() : null)).then(setA).catch(() => {});
+  }, []);
+  const dev = getClusterConfig("devnet");
+  if (!a || a.rounds === 0) return null;
+  const saved = a.takenOpenUsdc > 0 ? 1 - a.takenShieldUsdc / a.takenOpenUsdc : 0;
+  return (
+    <div className="mt-12">
+      <h2 className="text-[18px] font-bold">Live A/B: the Shield Arena</h2>
+      <p className="mt-1 max-w-2xl text-[14px] text-muted">Every Rewind round runs two pools on the same game: one shielded, one open. A house sniper trades both after every score. These are its real takings on devnet, not a simulation.</p>
+      <div className="mt-4 grid gap-3 sm:grid-cols-3">
+        <div className="card border-down/30 bg-down/5 p-5">
+          <div className="text-[12px] font-semibold text-muted">Taken from open pools</div>
+          <div className="mt-2 font-display text-3xl font-extrabold italic text-down"><CountUp to={a.takenOpenUsdc} prefix="$" decimals={2} /></div>
+        </div>
+        <div className="card border-up/30 bg-up/5 p-5">
+          <div className="text-[12px] font-semibold text-muted">Taken from shielded pools</div>
+          <div className="mt-2 font-display text-3xl font-extrabold italic text-up"><CountUp to={a.takenShieldUsdc} prefix="$" decimals={2} /></div>
+        </div>
+        <div className="card p-5">
+          <div className="text-[12px] font-semibold text-muted">Kept by the shield</div>
+          <div className="mt-2 font-display text-3xl font-extrabold italic">{Math.round(saved * 100)}%</div>
+          <div className="mt-1 text-[11px] text-dim">{a.rounds} {a.rounds === 1 ? "round" : "rounds"}, {a.looks} sniper looks</div>
+        </div>
+      </div>
+      <div className="card mt-3 divide-y divide-line overflow-hidden">
+        {a.last.map((r) => (
+          <div key={r.sig} className="flex items-center gap-3 px-4 py-2.5 text-[13px]">
+            <Link href="/rewind" className="w-24 font-semibold hover:underline">Round {r.id}</Link>
+            <span className="tabular flex-1 text-muted">open <b className="text-down">{usd(r.takenOpenUsdc)}</b> · shielded <b className="text-up">{usd(r.takenShieldUsdc)}</b></span>
+            <a href={dev.explorerTx(r.sig)} target="_blank" rel="noreferrer" className="text-[12px] text-muted hover:text-text">tx ↗</a>
           </div>
         ))}
       </div>
