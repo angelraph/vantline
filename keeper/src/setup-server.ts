@@ -74,7 +74,11 @@ function pushState() {
     writeFileSync(f, enc.stdout.toString("base64"));
     const git = (a: string[], input?: string) => execFileSync("git", a, { cwd: ROOT, input, encoding: "utf8" }).trim();
     const blob = git(["hash-object", "-w", f]);
-    const tree = git(["mktree"], `100644 blob ${blob}\tstate.enc\n`);
+    // Vercel deploys every pushed branch; this file tells it never to build this one (see run-ci.sh).
+    const vj = git(["hash-object", "-w", "--stdin"], '{"git":{"deploymentEnabled":false},"ignoreCommand":"exit 0"}\n');
+    const web = git(["mktree"], `100644 blob ${vj}\tvercel.json\n`);
+    const apps = git(["mktree"], `040000 tree ${web}\tweb\n`);
+    const tree = git(["mktree"], `040000 tree ${apps}\tapps\n100644 blob ${blob}\tstate.enc\n100644 blob ${vj}\tvercel.json\n`);
     const commit = execFileSync("git", ["commit-tree", tree, "-m", "keeper state"], {
       cwd: ROOT, encoding: "utf8",
       env: { ...process.env, GIT_AUTHOR_NAME: "vantline-keeper", GIT_AUTHOR_EMAIL: "keeper@vantline.invalid", GIT_COMMITTER_NAME: "vantline-keeper", GIT_COMMITTER_EMAIL: "keeper@vantline.invalid" },

@@ -19,7 +19,13 @@ save() {
     | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:STATE_KEY | base64 -w0 > "$ENC" || return
   local blob tree commit
   blob=$(git hash-object -w "$ENC")
-  tree=$(printf '100644 blob %s\tstate.enc\n' "$blob" | git mktree)
+  # Vercel deploys every pushed branch; this file (at the root and at the project's root directory)
+  # tells it never to build this one.
+  local vj web apps
+  vj=$(printf '{"git":{"deploymentEnabled":false},"ignoreCommand":"exit 0"}\n' | git hash-object -w --stdin)
+  web=$(printf '100644 blob %s\tvercel.json\n' "$vj" | git mktree)
+  apps=$(printf '040000 tree %s\tweb\n' "$web" | git mktree)
+  tree=$(printf '040000 tree %s\tapps\n100644 blob %s\tstate.enc\n100644 blob %s\tvercel.json\n' "$apps" "$blob" "$vj" | git mktree)
   commit=$(GIT_AUTHOR_NAME=vantline-keeper GIT_AUTHOR_EMAIL=keeper@vantline.invalid GIT_COMMITTER_NAME=vantline-keeper GIT_COMMITTER_EMAIL=keeper@vantline.invalid git commit-tree "$tree" -m "keeper state")
   for try in 1 2 3; do
     git push -q -f origin "$commit:refs/heads/keeper-state" && return
