@@ -2,157 +2,222 @@
   <img src="brand/vantline-logo.png" alt="Vantline" width="320" />
 </p>
 
-<h3 align="center">Live markets on every game, on Solana.</h3>
+<h3 align="center">Live markets on every game, on Solana. The score and the new price land in the same transaction.</h3>
 
 <p align="center">
-  The price moves with every score. Cash out any second. Every score is written on-chain, and finals need two feeds to agree.
+  <a href="https://vantline.vercel.app"><b>Live site</b></a> ·
+  <a href="https://vantline.vercel.app/rewind"><b>Play Rewind</b></a> ·
+  <a href="https://youtu.be/31t8_wtigyY"><b>2-minute demo</b></a> ·
+  <a href="docs/SHIELD.md">The shield</a> ·
+  <a href="docs/ARENA.md">Shield Arena</a> ·
+  <a href="docs/AUDIT.md">Internal review</a> ·
+  <a href="SUBMISSION.md">Submission</a>
+</p>
+
+<p align="center">
+  <a href="https://youtu.be/31t8_wtigyY"><img src="https://img.youtube.com/vi/31t8_wtigyY/maxresdefault.jpg" alt="Vantline demo video" width="640" /></a>
 </p>
 
 ---
 
-## What it is
+In-play markets on an AMM leak money. When a team scores, the pool still shows the old price for a few seconds, and whoever sees the score first takes the difference out of the liquidity providers. Vantline closes that gap. On every score, one Solana transaction writes the score on chain, moves the pool to the new fair price, and records how much value that move kept in the pool. There is no stale price left to snipe.
 
-Vantline runs an in-play market for every NBA and NFL game, and for soccer in the Premier League, La Liga, Serie A, the Bundesliga, Ligue 1 and the Champions League. Each market is a [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm) pool, opened automatically before tip-off and seeded at the pregame line. While the game is on, a keeper watches two independent score feeds (the fastest one drives live updates, finals need both) and, on every score, sends **one Solana transaction** that:
+Built for the Solana Perps and Prediction Markets hackathon, on the PREDICT [pm-AMM](https://www.paradigm.xyz/2024/11/pm-amm).
 
-1. writes the score to the open **ScoreFeed** program,
-2. moves the pool to the new fair price with fee-free YES↔NO swaps (the **score shield**), and
-3. logs how much value that rebalance captured in a memo.
+## At a glance
 
-That last part is the point. In-play AMMs usually die because a score leaves the pool with a stale price for a few seconds, and fast traders take the difference out of the LPs' pockets. Here the new price lands with the score, and the amount recaptured is auditable from chain. If the keeper is short of shares the move is partial and the next update finishes it. Those gains land in the keeper wallet, which supplies the starting liquidity. On devnet, outside LPs (one-tap deposit on every game page) are credited with their pro-rata share of each capture at that moment and paid in USDC at settlement, with a `lpshare` memo (`keeper/src/lpshare.ts`).
-
-## Repo layout
-
-```
-apps/web/            Next.js app: markets, live scores, game pages, bets, stats, docs, Blinks, embed widget
-programs/scorefeed/  Anchor program: per-game score accounts, sequence checks, two-source finals, challenge window
-keeper/              Node service: ESPN + CBS feeds, consensus, fair price, score + shield transactions, settlement
-packages/model/      Fair-price model (win probability from score, clock and pregame line), tested against the pm-AMM math
-packages/config/     Devnet / mainnet configuration and the ScoreFeed IDL
-scripts/             Build and deploy helpers for the program (WSL)
-brand/               Logo files
-```
-
-## Deployed
-
-| | Devnet |
+| | |
 |---|---|
-| ScoreFeed program | `5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3` |
-| pm-AMM program | `GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y` |
-| Test USDC mint | `3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ` |
+| **Markets** | Every NBA and NFL game, plus the Premier League, La Liga, Serie A, Bundesliga, Ligue 1 and Champions League |
+| **Network** | Solana devnet (all markets) and mainnet (user-funded player pools) |
+| **Programs** | ScoreFeed (ours, Anchor) · pm-AMM (PREDICT, used as-is through SDK 0.2.0) |
+| **Live on devnet** (5 Dec) | 47 games on chain · 1,202 verified score updates · 825 shield moves · about $984 of test USDC kept in pools · 21 two-source finals |
+| **Replay, 11 NBA games** | Shield off: about $833 taken by a sniper. Shield on: about $1,158 kept |
+| **Shield Arena** | A shielded pool and an unshielded twin on the same game, with a real sniper hitting both. [How it works](docs/ARENA.md) |
+| **Tests** | 34 model + 55 keeper, run in CI with typechecks and a web build |
+| **Try it** | No wallet needed: the site makes a test wallet in your browser and funds it |
 
-The pm-AMM program has the same id on mainnet, where markets use real USDC (`EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v`). The app has a Devnet / Mainnet switch in the header.
+Live numbers come from [`/stats`](https://vantline.vercel.app/stats), which reads them from chain.
 
-## Rewind: a live market at any hour
+## Contents
 
-`/rewind` plays the last eight minutes of a real, close NBA finish as a live pm-AMM market on devnet, in about five minutes, with the teams hidden until the end. Anyone can start a round, and everyone on the page plays the same one.
+- [Live on chain](#live-on-chain)
+- [Product tour](#product-tour)
+- [How it works](#how-it-works)
+- [Architecture](#architecture)
+- [Verification and security](#verification-and-security)
+- [Build log](#build-log)
+- [Quickstart](#quickstart)
+- [Repository layout](#repository-layout)
+- [Risks and limits](#risks-and-limits)
 
-1. The player's wallet sends a 20,000-lamport request with the memo `vantline-rewind:start`.
-2. The keeper (`keeper/src/rewind.ts`) picks a finish, opens a 302-second market and posts the SHA-256 hash of the game data before trading starts.
-3. At each basket, one transaction posts the score and moves the pool to fair value, the same shield code that live games use (`keeper/src/shield.ts`).
-4. The final reveals the game data. The browser checks it against the hash, the market settles and winners claim.
+## Live on chain
 
-The keeper knows the result in advance, so Rewind is test money only and the code refuses to run on a real-money cluster. It has its own wallet and writes nothing to ScoreFeed, so replays never mix with live scores or the live stats. Every record is signed inside the memo, since anyone can send a memo that mentions our accounts. Our own test wallets are left off the leaderboard.
+| | Address |
+|---|---|
+| ScoreFeed program (devnet) | [`5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3`](https://solscan.io/account/5vNnUes8KDKVAsk3PpVkmhyJF9KBsGKPqwmbAbd62wf3?cluster=devnet) |
+| pm-AMM program (devnet and mainnet) | [`GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y`](https://solscan.io/account/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet) |
+| Keeper (devnet) | [`3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB`](https://solscan.io/account/3LpS3ZUAS1xuQxhLygtGgti6cB7uj4dQQrYnyjg3WuwB?cluster=devnet) |
+| Rewind wallet (devnet) | [`8uUhVJAy1SbMzXFUncY7iCM56oZW5S3f3LQyytysP3tE`](https://solscan.io/account/8uUhVJAy1SbMzXFUncY7iCM56oZW5S3f3LQyytysP3tE?cluster=devnet) |
+| Player pools keeper (mainnet) | [`76BmPkrYYyrPJrzX9adtn3p8dYbn1zf1TZUMVdXVnoiM`](https://solscan.io/account/76BmPkrYYyrPJrzX9adtn3p8dYbn1zf1TZUMVdXVnoiM) |
+| Test USDC (devnet) | [`3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ`](https://solscan.io/account/3WQ8hCqTNwjrh8WzE2XyoZoUrd1miPcwWfMkmFPUMEWZ?cluster=devnet) |
 
-`keeper/src/rewind-library.ts` builds the set of finishes and `keeper/src/rewind-setup.ts` makes and funds the wallet. The set itself is not in the repo, because it would give away the answers.
+| Moment | Transaction |
+|---|---|
+| First shield move: score and price in one transaction (3 Dec) | [`2xzZbBjn…oucv`](https://solscan.io/tx/2xzZbBjnFDTNRynhY2U6wUw4g2GSA2arsXARDXJ3dVqUWFSZEmiXNw491mEbmyzQ92ESFr3BeFGiXQed5KJMoucv?cluster=devnet) |
+| First final agreed by two feeds (3 Dec) | [`mGT9j3qS…KDKkB`](https://solscan.io/tx/mGT9j3qSsV5r2baPgzffw2FMwjN9yXYkVkuoucW2JNxd6ZLLCj81an9qyRVuekW6LX3eqko7CTJNfnLRy6UDKkB?cluster=devnet) |
+| First payout to an outside LP, $9.87 of what the shield kept (4 Dec) | [`3thE8B1s…X7HQ`](https://solscan.io/tx/3thE8B1sdbG8XNaxLrqZqoRxxfx54o5LdS5TXAYmNN8JVocesnGza1W5wBEnZ5DQtvvUU8mdswmwAHY4KTcQX7HQ?cluster=devnet) |
+| Rewind: game hash published before trading (5 Dec) | [`582tVHgT…qLWb`](https://solscan.io/tx/582tVHgTwRHV5Xg57QL37stob5FtSFU89sYGvnwv77ns2RMYjDCH7r3D7B11K4VVC5qDPNDvhzs2mArWwD8DqLWb?cluster=devnet) |
+| Rewind: game revealed, checked in the browser (5 Dec) | [`528pT5Hp…5pq7Xq`](https://solscan.io/tx/528pT5Hp1d3DLG4tBFU9sYtx6XzqnrLjeSk17YA4oFNjhiRcsERP8dEm4WoK4obWqfCgGqJEkbxieARXUQ5pq7Xq?cluster=devnet) |
 
-## The model
+Full record: [docs/LAUNCH.md](docs/LAUNCH.md).
 
-For a game with a fraction `f` of regulation left, a current home margin `m` and a pregame home spread `s`:
+## Product tour
+
+| | |
+|---|---|
+| <img src="media/home.png" alt="Home page" /> | <img src="media/game.png" alt="A live game" /> |
+| **Home.** Every game with a market, live ones first. | **A live game.** The price follows the score. Green dots are shield moves, each one a transaction. |
+| <img src="media/rewind.png" alt="Rewind" /> | <img src="media/stats.png" alt="Stats" /> |
+| **Rewind.** A real NBA finish as a five-minute market, teams hidden until the end. | **Stats.** Read from chain: games, updates, shield moves, value kept, live A/B. |
+
+<p align="center"><img src="media/phone-game.png" alt="A live game on a phone" width="300" /></p>
+
+## How it works
+
+**1. A market for every game.** Before tip-off the keeper opens a pm-AMM market at the pregame line and links it to the game's ScoreFeed account. You buy home or away, cash out any time, and claim if you win.
+
+**2. The score shield.** The keeper reads ESPN and CBS Sports. On each score it sends one transaction that:
+
+1. writes the score to ScoreFeed (`post_update`, sequence must be exactly last + 1),
+2. moves the pool to the new fair price with a fee-free YES↔NO swap from keeper inventory,
+3. adds a signed memo with the swap and the value it kept (`cap`).
+
+Details and memo format: [docs/SHIELD.md](docs/SHIELD.md).
+
+**3. The fair price.** For basketball and football, with a fraction `f` of regulation left, home margin `m` and pregame spread `s`:
 
 ```
 P(home wins) = Φ( (m − s·f) / (σ·√f) )
 ```
 
-`σ` is the standard deviation of a full game's final margin: 12 points for the NBA, 13.5 for the NFL. Soccer uses a goal model instead (`packages/model/src/soccer.ts`): expected goals from the three-way odds and the over/under line, Poisson arrivals, and a price refresh every time the fair value drifts by 2 points. A soccer market asks "does the home team win in 90 minutes?", so a draw settles it to NO. Early on the pregame line dominates; late in the game a single possession can move the price a long way. Tests in `packages/model/test` check the model and the rebalance planner against the pm-AMM SDK's own math.
+`σ` is 12 points for the NBA and 13.5 for the NFL. Soccer uses Poisson goals from the three-way odds and the over/under line, and a market asks "does the home team win in 90 minutes?", so a draw settles it to NO.
 
-## Player pools
+**4. Finals.** A final needs both feeds to agree. It opens a 30-minute window for corrections, then the market settles.
 
-Any upcoming game can also have a player pool, opened and paid for by a user's own wallet (`packages/model/src/pools.ts`, `keeper/src/pools.ts`). It is a pm-AMM bet vault: stakes close a minute before the start, none of the pot goes into a tradable pool, and the winning side splits it. The keeper is the resolver. It launches the pool, waits for a two-source final plus the 30-minute correction window, and settles. It never holds stakes.
+**5. Liquidity providers get paid.** Anyone can deposit into a game's pool from its page. On devnet, each capture is credited to outside LPs pro rata at that moment and paid in USDC at settlement, with an `lpshare` memo (`keeper/src/lpshare.ts`).
 
-On mainnet the wallet that opens a pool also pays a 0.035 SOL launch deposit, because launching locks about 0.028 SOL of rent. If the pool doesn't launch, the deposit goes back less 0.001 SOL, and the program refunds every stake.
+**6. Rewind.** The last eight minutes of a real close NBA game, teams hidden, as a live market in five minutes. The game's hash is published before trading, and the browser checks the reveal. [docs/REWIND.md](docs/REWIND.md)
 
-## Replay: shield on vs. off
+**7. The Shield Arena.** Each Rewind round also opens an unshielded twin. A house sniper trades both pools after every score, and you can beat it to the open one with a Snipe button. What it takes from each pool is the shield's effect, measured with real trades. [docs/ARENA.md](docs/ARENA.md)
 
-`keeper/src/replay.ts` takes the score updates the keeper actually posted and runs each game through the pm-AMM twice. With the shield off, the pool keeps the old price after a score and a sniper makes the most profitable USDC trade against it, paying the 2% fee. With it on, the score transaction moves the pool to fair value first. Feed gaps of more than three minutes of game clock are skipped.
+**8. Player pools.** Anyone can open a pot on an upcoming game, on devnet or mainnet. Everyone stakes their own USDC in a pm-AMM bet vault, the winners split it, and the program refunds every stake if the pool never launches. On mainnet the opener pays a 0.035 SOL launch deposit, because launching locks about 0.028 SOL of rent.
 
-On the 11 NBA games of 2 Dec 2026 ($100 of liquidity each), snipers would have taken about $833 from LPs with the shield off; with it on, about $1,158 is kept. The live shield captured $512 on the same night, limited by keeper inventory. Results are on the stats page.
+**9. Blinks and embeds.** `GET /api/actions/game/<id>` is a Blink; `/embed/<id>` is an iframe widget.
+
+## Architecture
+
+```mermaid
+flowchart LR
+  ESPN[ESPN feed] --> K
+  CBS[CBS Sports feed] --> K
+  K[Keeper<br/>GitHub Actions] -->|"one tx: post_update + shield swap + memo"| SF[(ScoreFeed<br/>program)]
+  K --> PM[(pm-AMM<br/>markets)]
+  K -->|"Rewind rounds, Arena twin, house sniper"| PM
+  U[Browser<br/>test wallet or Phantom] -->|swap, cash out, claim| PM
+  W[Next.js on Vercel] -->|read| SF
+  W -->|read| PM
+  U --> W
+  W -->|"/api/rpc relay"| H[Helius RPC]
+```
+
+| Part | What it does |
+|---|---|
+| `programs/scorefeed` | Per-game score accounts, sequence and period checks, quorum, two-source finals, a 30-minute challenge window |
+| `keeper` | Feeds and consensus, fair price, shield transactions, market lifecycle, settlement, LP share, player pools, Rewind and the Arena |
+| `packages/model` | Win probability, rebalance planner, replay, memo signing, Rewind scripts. Tested against the pm-AMM SDK's own maths |
+| `apps/web` | Markets, game pages, Rewind, stats, bets, docs, Blinks, embed, RPC relay |
+
+The keeper runs on GitHub Actions in back-to-back runs of just under six hours. Each run queues its successor, the concurrency group holds it until the current run ends, and a watchdog restarts the chain if a run is ever dropped. State is stored encrypted in `refs/keeper/state`, a Git ref outside the branches.
+
+## Verification and security
+
+- **Everything is a transaction.** Every score, shield move, final, payout and Rewind step links to Solscan from the page where it shows.
+- **Records are signed inside the memo.** Anyone can send a memo that mentions our accounts, so each Vantline record carries an ed25519 signature of its own text, and the site ignores records that don't verify.
+- **Rewind can't be rigged after the fact.** The SHA-256 of the game is on chain before trading, and your browser checks the reveal.
+- **The Arena measures the shield with real trades,** not a simulation and not the keeper's own estimate.
+- **Keys stay out of the repo.** The Helius key never reaches the browser; the mainnet relay accepts only an allowlist of methods.
+- **Internal review:** [docs/AUDIT.md](docs/AUDIT.md) covers the trust model, what each key can do, and the known gaps. Report a problem through [GitHub security advisories](https://github.com/angelraph/vantline/security/advisories/new) ([security.txt](apps/web/public/.well-known/security.txt)).
+
+## Build log
+
+| Day | What shipped |
+|---|---|
+| Up to 2 Dec | ScoreFeed program, fair-price model, pm-AMM integration, keeper with ESPN and CBS feeds |
+| 2 Dec (US night) | First live NBA night on devnet, shield on every score, first two-source final. Replay of those 11 games: about $833 lost without the shield, about $1,158 kept with it |
+| 3 Dec | Repo public, site live; soccer in six competitions; Rewind |
+| 4 Dec | Player pools on mainnet; first payout to an outside LP; Helius RPC; keeper moved to GitHub Actions |
+| 5 Dec | Submitted; mainnet RPC relay; the Shield Arena |
+
+## Quickstart
+
+Requirements: Node 20+ and pnpm.
+
+```bash
+pnpm install
+pnpm test                 # model and keeper tests
+pnpm web                  # http://localhost:3000
+```
+
+The keeper, on devnet:
+
+```bash
+cd keeper
+npx tsx src/main.ts --cluster devnet          # live
+npx tsx src/main.ts --cluster devnet --dry    # read feeds and print what it would send
+```
+
+The keeper key is read from `keys/keeper-devnet.json` (created if missing, git-ignored). On devnet it tops itself up from the pm-AMM faucet. Mainnet is refused unless `MAINNET_KEEPER=1` is set. Every setting is listed in [`.env.example`](.env.example).
+
+Replay the shield on recorded games:
 
 ```bash
 cd keeper && npx tsx src/replay.ts
 ```
 
-## ScoreFeed
-
-- `init_feed(quorum, final_quorum)`: one feed per keeper authority.
-- `init_game`: one account per game, PDA `["game", feed, game_id]`.
-- `post_update`: sequence must be exactly `last + 1`, the period can't go backwards, and the update needs the live quorum.
-- `finalize`: needs the final quorum (two sources). A tied basketball score is rejected; elsewhere a draw counts as "home did not win". Opens a 30-minute challenge window.
-- `correct_final`: official corrections, only inside the window.
-- `set_market`: links the pm-AMM market that settles on this game.
-
-Events: `GameCreated`, `ScoreUpdated`, `GameFinal`. The sources bitmap is 1 = ESPN, 2 = CBS Sports.
-
-## Run it locally
-
-Requirements: Node 20+, pnpm.
-
-```bash
-pnpm install
-pnpm test                 # model + feed parser tests
-pnpm web                  # http://localhost:3000
-```
-
-The keeper (devnet):
-
-```bash
-cd keeper
-npx tsx src/main.ts --cluster devnet          # live
-npx tsx src/main.ts --cluster devnet --dry    # read feeds, print what it would send
-```
-
-The keeper key is read from `keys/keeper-devnet.json` (created if missing). On devnet it tops itself up from the pm-AMM faucet. Mainnet is refused unless `MAINNET_KEEPER=1` is set.
-
-### Environment
-
-| Variable | Used by | Purpose |
-|---|---|---|
-| `NEXT_PUBLIC_DEVNET_RPC` / `DEVNET_RPC` | web, keeper | Devnet RPC. The public endpoint rate-limits; a free Helius or Triton key helps a lot. |
-| `NEXT_PUBLIC_MAINNET_RPC` / `MAINNET_RPC` | web, keeper | Mainnet RPC |
-| `NEXT_PUBLIC_MAINNET_KEEPER_PUBKEY` | web | Finds mainnet markets opened by the keeper |
-| `SCOREFEED_AUTHORITY` | web | Feed authority whose game accounts are read (defaults to the devnet keeper) |
-| `SPORTS` | keeper | `nba`, `nfl`, `soccer` (all six competitions) or a single league such as `epl`, comma-separated |
-| `MAINNET_POOLS=1` / `NEXT_PUBLIC_MAINNET_POOLS=1` | keeper, web | Turns on player pools on mainnet |
-| `MAINNET_KEEPER=1` | keeper | Allows the keeper to run on mainnet |
-
-### Running the keeper without a laptop
-
-`.github/workflows/keeper.yml` runs the devnet keeper on GitHub Actions in back-to-back runs of just under six hours. Each run first queues the next one, and the concurrency group holds it until the current run ends, so there is no gap and exactly one keeper runs at a time. `keeper-watchdog.yml` checks every ten minutes and starts a run only if none is running or queued. `keeper/run-ci.sh` restores the state from `refs/keeper/state` (a Git ref that is not a branch, so Vercel never tries to deploy it), where it is stored encrypted (it holds the Rewind answers), and saves it back every two minutes.
-
-1. `cd keeper && npx tsx src/setup-server.ts --github` stores the keys, the RPC URL and the state key as repository secrets.
-2. `npx tsx src/setup-server.ts --cutover`, while no game is live: stops the local keeper, uploads its state and switches the workflow on (repository variable `KEEPER_ON=1`).
-3. `--back` switches it off and brings the state back to `data/`.
-
-The `Dockerfile` runs the same keeper on any container host, with keys and state on a volume at `/data` and a health check on `/health`.
-
-### Building the program
-
-Devnet only accepts SBPFv3 deployments, so the program is built with the Agave 4.x toolchain:
+Build and deploy the program (devnet only accepts SBPFv3, so it uses the Agave 4.x toolchain under WSL):
 
 ```bash
 wsl -d Ubuntu-24.04 --cd /path/to/repo -- bash scripts/build-program.sh
 wsl -d Ubuntu-24.04 --cd /path/to/repo -- bash scripts/deploy-devnet.sh
 ```
 
-## Embeds and Blinks
+Running the keeper without a laptop: `npx tsx src/setup-server.ts --github` stores the keys and state key as repository secrets, `--cutover` switches the workflow on while no game is live, and `--back` brings it home. The `Dockerfile` runs the same keeper on any container host.
 
-- Widget: `<iframe src="https://vantline.vercel.app/embed/<game-id>" width="380" height="250">`
-- Blink: `GET /api/actions/game/<game-id>`, with `/actions.json` at the root.
-- JSON: `/api/games`, `/api/game/<id>`, `/api/scores?date=YYYYMMDD`, `/api/stats`.
+## Repository layout
 
-## Trust model
+```
+apps/web/            Next.js app: markets, game pages, Rewind and the Arena, stats, bets, Blinks, embed, RPC relay
+programs/scorefeed/  Anchor program: score accounts, ordering, quorum, two-source finals, challenge window
+keeper/              Feeds, consensus, shield, settlement, LP share, player pools, Rewind, house sniper
+packages/model/      Fair-price model, rebalance planner, replay, memo signing, Rewind scripts
+packages/config/     Devnet and mainnet configuration, ScoreFeed IDL
+docs/                The shield, the Arena, Rewind, internal review, launch record
+media/               Screenshots
+scripts/             Program build and deploy (WSL)
+.github/workflows/   Tests on every push; the keeper and its watchdog
+```
 
-The keeper is run by Vantline today. The program stops it from posting out of order or changing a final after the challenge window, and rejects a final that isn't marked as agreed by two sources. The keeper does that comparison itself and its key settles the markets, so you are trusting it to do both honestly. Everything it does is public and can be checked against the real result. More sources, multiple keepers and a public dispute flow are next.
+## Risks and limits
+
+- **A trusted keeper.** The program enforces ordering, quorum and the challenge window, but the keeper reports the scores and settles. Everything it does is public and checkable; it is still trusted. Several independent reporters and a bonded dispute are the next step.
+- **Inventory limits the shield.** A large move with little keeper inventory is partial until the next update.
+- **Model risk.** The shield removes staleness, not model error.
+- **Rewind stays on test money,** because the keeper knows how each replayed game ends.
+- **Mainnet is player pools only.** No house money is in mainnet liquidity.
+
+More in [docs/AUDIT.md](docs/AUDIT.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)
