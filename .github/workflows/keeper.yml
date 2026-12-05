@@ -1,7 +1,7 @@
 # Runs the devnet keeper (and the pools-only mainnet keeper). Each run lasts just under six hours (the
 # job limit) and first queues its own successor, which the concurrency group holds until this run ends,
 # so the keeper never has a gap. keeper-watchdog.yml restarts the chain if it ever breaks.
-# State is saved, encrypted, to the keeper-state branch every two minutes.
+# State is saved, encrypted, to refs/keeper/state (not a branch) every two minutes.
 # Off unless the repository variable KEEPER_ON is 1 (keeper/src/setup-server.ts --cutover).
 name: keeper
 on:
