@@ -5,7 +5,7 @@
  *   npx tsx src/setup-server.ts --cutover   # stops the keeper here, uploads its state, starts it on GitHub
  *   npx tsx src/setup-server.ts --back      # stops it on GitHub; restart run-devnet.sh here afterwards
  *
- * Secrets never print. The state on the keeper-state branch is encrypted with STATE_KEY,
+ * Secrets never print. The state at refs/keeper/state (not a branch) is encrypted with STATE_KEY,
  * kept in keys/state-key.txt (git ignores keys/), because it holds the Rewind answers.
  */
 import { execFileSync, spawnSync } from "node:child_process";
@@ -19,6 +19,8 @@ const ROOT = dirname(resolve(__dirname, execFileSync("git", ["rev-parse", "--pat
 const REPO = "angelraph/vantline";
 const KEY_FILES = ["keeper-devnet.json", "rewind-devnet.json", "keeper-mainnet.json"];
 const DATA_FILES = ["games-devnet.json", "pools-devnet.json", "games-mainnet.json", "pools-mainnet.json", "rewind-devnet.json", "rewind-library.json", "rewind-own-wallets.json", "lpshare-devnet.json"];
+// Not a branch, so hosts that deploy every branch (Vercel) never try to build it.
+const STATE_REF = "refs/keeper/state";
 const OPENSSL = process.platform === "win32" ? "C:/Program Files/Git/usr/bin/openssl.exe" : "openssl";
 const arg = (n: string) => process.argv.includes(`--${n}`);
 
@@ -74,17 +76,13 @@ function pushState() {
     writeFileSync(f, enc.stdout.toString("base64"));
     const git = (a: string[], input?: string) => execFileSync("git", a, { cwd: ROOT, input, encoding: "utf8" }).trim();
     const blob = git(["hash-object", "-w", f]);
-    // Vercel deploys every pushed branch; this file tells it never to build this one (see run-ci.sh).
-    const vj = git(["hash-object", "-w", "--stdin"], '{"git":{"deploymentEnabled":false},"ignoreCommand":"exit 0"}\n');
-    const web = git(["mktree"], `100644 blob ${vj}\tvercel.json\n`);
-    const apps = git(["mktree"], `040000 tree ${web}\tweb\n`);
-    const tree = git(["mktree"], `040000 tree ${apps}\tapps\n100644 blob ${blob}\tstate.enc\n100644 blob ${vj}\tvercel.json\n`);
+    const tree = git(["mktree"], `100644 blob ${blob}\tstate.enc\n`);
     const commit = execFileSync("git", ["commit-tree", tree, "-m", "keeper state"], {
       cwd: ROOT, encoding: "utf8",
       env: { ...process.env, GIT_AUTHOR_NAME: "vantline-keeper", GIT_AUTHOR_EMAIL: "keeper@vantline.invalid", GIT_COMMITTER_NAME: "vantline-keeper", GIT_COMMITTER_EMAIL: "keeper@vantline.invalid" },
     }).trim();
-    git(["push", "-q", "-f", "origin", `${commit}:refs/heads/keeper-state`]);
-    console.log(`  uploaded the encrypted state (${files.length} files) to the keeper-state branch`);
+    git(["push", "-q", "-f", "origin", `${commit}:${STATE_REF}`]);
+    console.log(`  uploaded the encrypted state (${files.length} files) to ${STATE_REF}`);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -92,12 +90,12 @@ function pushState() {
 
 /** The latest state saved by GitHub Actions, decrypted into data/ (overwrites the files it holds). */
 function pullState() {
-  execFileSync("git", ["fetch", "-q", "origin", "keeper-state"], { cwd: ROOT });
-  const b64 = execFileSync("git", ["show", "origin/keeper-state:state.enc"], { cwd: ROOT, encoding: "utf8" });
+  execFileSync("git", ["fetch", "-q", "origin", `+${STATE_REF}:${STATE_REF}`], { cwd: ROOT });
+  const b64 = execFileSync("git", ["show", `${STATE_REF}:state.enc`], { cwd: ROOT, encoding: "utf8" });
   const dec = spawnSync(OPENSSL, ["enc", "-d", "-aes-256-cbc", "-pbkdf2", "-pass", "env:STATE_KEY"], { input: Buffer.from(b64, "base64"), env: { ...process.env, STATE_KEY: stateKey() } });
   if (dec.status !== 0) throw new Error("decrypting the state failed");
   execFileSync("tar", ["xzf", "-", "-C", join(ROOT, "data")], { input: dec.stdout });
-  console.log("  restored the state from the keeper-state branch into data/");
+  console.log(`  restored the state from ${STATE_REF} into data/`);
 }
 
 if (arg("github")) secrets();
