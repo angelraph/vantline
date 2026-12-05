@@ -38,4 +38,5 @@ jobs:
           DATA_DIR: ${{ runner.temp }}/vt/state
           KEYS_DIR: ${{ runner.temp }}/vt/keys
           RUN_MINUTES: "345"
+          GH_TOKEN: ${{ github.token }}
         run: bash keeper/run-ci.sh

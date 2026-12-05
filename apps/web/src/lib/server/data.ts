@@ -92,6 +92,23 @@ function camel<T = any>(o: Record<string, unknown>): T {
 // ---------- tiny TTL cache (shared by all requests in this server instance) ----------
 const cache = new Map<string, { at: number; v: unknown }>();
 const inflight = new Map<string, Promise<unknown>>();
+const crestCache = new Map<string, string>();
+/** The dark-background version of an ESPN crest when it exists, else the normal one. */
+async function darkCrest(u: string): Promise<string> {
+  const hit = crestCache.get(u);
+  if (hit) return hit;
+  const dark = u.replace("/500/", "/500-dark/");
+  if (dark === u) return u;
+  try {
+    const r = await fetch(dark, { method: "HEAD", signal: AbortSignal.timeout(3000), next: { revalidate: 86_400 } });
+    const best = r.ok ? dark : u;
+    crestCache.set(u, best);
+    return best;
+  } catch {
+    return u;
+  }
+}
+
 export async function cached<T>(key: string, ttlMs: number, f: () => Promise<T>): Promise<T> {
   const hit = cache.get(key);
   if (hit && Date.now() - hit.at < ttlMs) return hit.v as T;
@@ -171,6 +188,13 @@ async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
     const r = await fetch(date ? `${espnUrl(sport)}?dates=${date}` : espnUrl(sport), { cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (!r.ok) throw new Error(`scoreboard unavailable (${r.status})`);
     const j = await r.json();
+    // Soccer crests have versions drawn for dark backgrounds, but not every club has one.
+    const crests = new Map<string, string>();
+    if (isSoccer(sport)) {
+      const urls = new Set<string>();
+      for (const e of j.events ?? []) for (const t of e.competitions?.[0]?.competitors ?? []) if (t.team?.logo) urls.add(t.team.logo);
+      await Promise.all([...urls].map(async (u) => crests.set(u, await darkCrest(u))));
+    }
     return (j.events ?? []).map((e: any): GameView => {
       const c = e.competitions[0];
       const h = c.competitors.find((t: any) => t.homeAway === "home");
@@ -184,8 +208,7 @@ async function espnGames(sport: Sport, date?: string): Promise<GameView[]> {
         : { homeSpread: espnSpread(c.odds?.[0]?.details, h.team.abbreviation, a.team.abbreviation), total: undefined };
       const clockSecs = soccer ? soccerHalfLeft(Number(st.period ?? 0), Number(st.clock ?? 0)) : Number(st.clock ?? 0);
       const [homeColor, awayColor] = soccer ? teamColors(h.team, a.team) : [hex(h.team.color, "#7c3aed"), hex(a.team.color, "#f59e0b")];
-      // Soccer crests have versions drawn for dark backgrounds.
-      const logo = (u?: string) => (soccer ? u?.replace("/500/", "/500-dark/") : u);
+      const logo = (u?: string) => (u && crests.get(u)) ?? u;
       const homeScore = Number(h.score ?? 0);
       const awayScore = Number(a.score ?? 0);
       const p = status === "scheduled"

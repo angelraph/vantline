@@ -13,6 +13,8 @@ export interface ClusterConfig {
   cluster: Cluster;
   label: string;
   rpc: string;
+  /** Websocket for subscriptions when rpc is a relay that only does HTTP. */
+  wsEndpoint?: string;
   pmAmmProgram: string;
   usdcMint: string;
   /** ScoreFeed program used for score proofs + settlement evidence. */
@@ -71,9 +73,13 @@ export function getClusterConfig(cluster: Cluster): ClusterConfig {
     return {
       cluster,
       label: "Mainnet",
-      // The public mainnet RPC refuses browsers (403), so the site uses PublicNode there. The server and
-      // keeper use MAINNET_RPC, or the same Helius key as DEVNET_RPC, which covers both clusters.
-      rpc: env("MAINNET_RPC") ?? heliusMainnet() ?? PUBLIC.mainnetRpc ?? "https://solana-rpc.publicnode.com",
+      // The server and keeper use MAINNET_RPC, or the same Helius key as DEVNET_RPC, which covers both
+      // clusters. Browsers call /api/rpc, which forwards to that RPC without showing its key; free public
+      // RPCs refuse browsers or token balances. Subscriptions (confirmations) use PublicNode's websocket.
+      rpc: typeof window !== "undefined"
+        ? PUBLIC.mainnetRpc ?? `${window.location.origin}/api/rpc`
+        : env("MAINNET_RPC") ?? heliusMainnet() ?? PUBLIC.mainnetRpc ?? "https://solana-rpc.publicnode.com",
+      wsEndpoint: typeof window !== "undefined" && !PUBLIC.mainnetRpc ? "wss://solana-rpc.publicnode.com" : undefined,
       pmAmmProgram: PM_AMM_PROGRAM,
       usdcMint: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
       scoreFeedProgram: feed ?? SCOREFEED_DEVNET,

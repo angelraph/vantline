@@ -12,7 +12,10 @@ import { PmAmmClient } from "@pm-amm/sdk";
 import { ConnectionProvider, WalletProvider, useAnchorWallet, useWallet } from "@solana/wallet-adapter-react";
 import { WalletModalProvider } from "@solana/wallet-adapter-react-ui";
 import { PhantomWalletAdapter, SolflareWalletAdapter } from "@solana/wallet-adapter-wallets";
+import { getClusterConfig } from "@vantline/config";
 import { useCluster } from "./cluster";
+
+const devnetRpc = getClusterConfig("devnet").rpc;
 import { useBurnerWallet } from "./useBurnerWallet";
 
 export interface Trader {
@@ -35,14 +38,15 @@ const TraderCtx = createContext<Trader | null>(null);
 
 function TraderInner({ children }: { children: ReactNode }) {
   const { cfg } = useCluster();
-  const connection = useMemo(() => new Connection(cfg.rpc, "confirmed"), [cfg.rpc]);
+  const connection = useMemo(() => new Connection(cfg.rpc, { commitment: "confirmed", wsEndpoint: cfg.wsEndpoint }), [cfg.rpc, cfg.wsEndpoint]);
   const programId = useMemo(() => new PublicKey(cfg.pmAmmProgram), [cfg.pmAmmProgram]);
   const usdcMint = useMemo(() => new PublicKey(cfg.usdcMint), [cfg.usdcMint]);
   const readClient = useMemo(() => PmAmmClient.readOnly(connection, programId, usdcMint), [connection, programId, usdcMint]);
 
   const [useBurner, setUseBurner] = useState(true);
   const burnerAllowed = !cfg.realMoney && useBurner;
-  const burner = useBurnerWallet({ rpc: cfg.rpc, storageKey: "vantline-burner" });
+  // The test wallet is devnet only, so it keeps to devnet even while the switch shows mainnet.
+  const burner = useBurnerWallet({ rpc: devnetRpc, storageKey: "vantline-burner" });
   const anchorWallet = useAnchorWallet();
   const { connected } = useWallet();
 
@@ -94,7 +98,7 @@ export function TradingProvider({ children }: { children: ReactNode }) {
   const { cfg } = useCluster();
   const wallets = useMemo(() => [new PhantomWalletAdapter(), new SolflareWalletAdapter()], []);
   return (
-    <ConnectionProvider endpoint={cfg.rpc} key={cfg.cluster}>
+    <ConnectionProvider endpoint={cfg.rpc} config={{ commitment: "confirmed", wsEndpoint: cfg.wsEndpoint }} key={cfg.cluster}>
       <WalletProvider wallets={wallets} autoConnect>
         <WalletModalProvider>
           <TraderInner>{children}</TraderInner>

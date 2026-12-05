@@ -3,7 +3,8 @@
 name: keeper-watchdog
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # Off the hour: GitHub delays or skips schedules most at :00.
+    - cron: "4,14,24,34,44,54 * * * *"
   workflow_dispatch:
 permissions:
   actions: write

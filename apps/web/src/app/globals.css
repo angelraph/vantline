@@ -119,3 +119,6 @@ body { font-family: var(--font-inter), ui-sans-serif, system-ui; -webkit-font-sm
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   .reveal { opacity: 1; transform: none; }
 }
+
+/* Long inline code (addresses, memo JSON) wraps instead of widening the page on phones. */
+:not(pre) > code { overflow-wrap: anywhere; }

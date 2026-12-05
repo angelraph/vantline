@@ -38,6 +38,19 @@ save() {
   echo "state push failed"
 }
 
+# Each run queues its successor when it starts. If GitHub ever drops that queued run, queue another,
+# so the chain never depends on the watchdog's schedule (GitHub sometimes skips scheduled runs).
+successor() {
+  [ -n "${GH_TOKEN:-}" ] && [ -n "${GITHUB_RUN_ID:-}" ] || return 0
+  local n
+  n=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow keeper.yml --limit 10 --json databaseId,status \
+    -q "[.[] | select(.status != \"completed\" and .databaseId != $GITHUB_RUN_ID)] | length" 2>/dev/null) || return 0
+  if [ "$n" = "0" ]; then
+    echo "no next run queued: queuing one"
+    gh workflow run keeper.yml --repo "$GITHUB_REPOSITORY" --ref "${GITHUB_REF_NAME:-main}" || true
+  fi
+}
+
 timeout --signal=TERM "${RUN_MINUTES:-345}m" npx tsx src/main.ts --cluster devnet &
 KEEPER=$!
 # Mainnet runs player pools only: users pay to open and fund them; this keeper launches and settles them.
@@ -46,11 +59,15 @@ if [ "${MAINNET_ON:-1}" = "1" ] && [ -f "$KEYS_DIR/keeper-mainnet.json" ]; then
   MAINNET_KEEPER=1 MAINNET_POOLS=1 timeout --signal=TERM "${RUN_MINUTES:-345}m" npx tsx src/main.ts --cluster mainnet 2>&1 | sed -u 's/^/[mainnet] /' &
   MAINNET=$!
 fi
+tick=0
 while kill -0 "$KEEPER" 2>/dev/null; do
   sleep 120
   save
+  tick=$((tick + 1))
+  [ $((tick % 10)) = 0 ] && successor
 done
 wait "$KEEPER"
 [ -n "$MAINNET" ] && wait "$MAINNET"
 save
+successor
 echo "run finished; the next queued run takes over"
