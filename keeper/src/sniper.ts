@@ -22,6 +22,9 @@ export const SNIPER = {
   floatUsdc: 60,
 } as const;
 
+/** Compute budget for a snipe: two idempotent ATA creates, a swap (~540k) and a signed memo (~30k). */
+export const SNIPE_CU = 1_000_000;
+
 export function sniperKeypair(owner: Keypair): Keypair {
   return Keypair.fromSeed(createHash("sha256").update(owner.secretKey.subarray(0, 32)).update("vantline-house-sniper").digest());
 }
@@ -120,7 +123,8 @@ export class HouseSniper {
       signer: this.key.publicKey, market, direction: plan.direction, amountIn: plan.amountIn,
       minOutput: minOutput(quoteSwap(m, plan.direction, plan.amountIn, now), 300), creatorAuthority: m.authority,
     });
-    res.sig = await this.chain.send([...this.atas(market), swap, memo(res)], [this.key], 600_000);
+    // A pm-AMM swap alone uses about 540k compute units; the signed memo after it needs room too.
+    res.sig = await this.chain.send([...this.atas(market), swap, memo(res)], [this.key], SNIPE_CU);
     return res;
   }
 
@@ -130,6 +134,6 @@ export class HouseSniper {
     const held = infos.value.reduce((n, i) => n + Number((i?.data as any)?.parsed?.info?.tokenAmount?.amount ?? 0), 0);
     if (!held) return null;
     const ix = await this.chain.pm.ix.claimWinnings({ signer: this.key.publicKey, market });
-    return this.chain.send([ix], [this.key], 400_000);
+    return this.chain.send([ix], [this.key], 800_000);
   }
 }
