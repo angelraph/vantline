@@ -50,11 +50,21 @@ The house sniper waits so a person always has a few seconds to beat it.
 
 Each round's `final` record has the totals. `/api/arena` adds them up across recent rounds:
 
-```json
-{ "rounds": 12, "looks": 140, "takenOpenUsdc": 31.4, "takenShieldUsdc": 0.6, "last": [ ... ] }
-```
+Every round in `last` links to its final record, and every snipe on the Rewind page links to its trade.
 
-(Example shape, not real numbers.) Every round in `last` links to its final record, and every snipe on the Rewind page links to its trade.
+## First result
+
+Round 12 (6 Dec 2026), one hidden NBA finish, two $100 pools, 19 looks by the sniper at each:
+
+| | Open pool | Shielded pool |
+|---|---|---|
+| Taken by the house sniper | **$11.38** in 3 trades | **$0.00** |
+
+A person also used the Snipe button during the round, which is why the sniper's third trade found only $0.30 left.
+
+Checking one trade by hand, [`2YWw3hUs…yANSi`](https://solscan.io/tx/2YWw3hUszox1cDa2NtjeNGP5HacqciTazdpNLsZkycm5vTmCkC82UbUgnh7u6YNWvkeaYmuZpdJnMu63vqcyANSi?cluster=devnet): the sniper paid 25 test USDC and received 51.068 NO shares. At the fair price of 40.91% for YES, a NO share is worth 0.5909, so the shares are worth $30.18: an edge of $5.18, which is the `e` in its memo. Final record: [`5WssHUxv…UkY8AV`](https://solscan.io/tx/5WssHUxvTyxe3nNyHV6R73nsVDTvogx6XY4vRkxAGxxwJfL4RTSNSvnxmqiBnVftpMLhUkRWkJzK8nt5k1UkY8AV?cluster=devnet).
+
+The first Arena round (11) shows $0 for both pools: the sniper's transactions ran out of compute budget and none landed. That was fixed before round 12.
 
 ## Limits
 

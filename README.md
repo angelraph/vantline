@@ -33,7 +33,7 @@ Built for the Solana Perps and Prediction Markets hackathon, on the PREDICT [pm-
 | **Programs** | ScoreFeed (ours, Anchor) · pm-AMM (PREDICT, used as-is through SDK 0.2.0) |
 | **Live on devnet** (5 Dec) | 47 games on chain · 1,202 verified score updates · 825 shield moves · about $984 of test USDC kept in pools · 21 two-source finals |
 | **Replay, 11 NBA games** | Shield off: about $833 taken by a sniper. Shield on: about $1,158 kept |
-| **Shield Arena** | A shielded pool and an unshielded twin on the same game, with a real sniper hitting both. [How it works](docs/ARENA.md) |
+| **Shield Arena** | A shielded pool and an unshielded twin on the same game, with a real sniper hitting both. First round: open pool lost $11.38, shielded pool $0.00. [How it works](docs/ARENA.md) |
 | **Tests** | 34 model + 55 keeper, run in CI with typechecks and a web build |
 | **Try it** | No wallet needed: the site makes a test wallet in your browser and funds it |
 
@@ -79,7 +79,7 @@ Full record: [docs/LAUNCH.md](docs/LAUNCH.md).
 | <img src="media/home.png" alt="Home page" /> | <img src="media/game.png" alt="A live game" /> |
 | **Home.** Every game with a market, live ones first. | **A live game.** The price follows the score. Green dots are shield moves, each one a transaction. |
 | <img src="media/rewind.png" alt="Rewind" /> | <img src="media/stats.png" alt="Stats" /> |
-| **Rewind.** A real NBA finish as a five-minute market, teams hidden until the end. | **Stats.** Read from chain: games, updates, shield moves, value kept, live A/B. |
+| **Rewind and the Shield Arena.** A real NBA finish as a five-minute market, with a shielded pool and an open twin side by side. | **Stats.** Read from chain: games, updates, shield moves, value kept, live A/B. |
 
 <p align="center"><img src="media/phone-game.png" alt="A live game on a phone" width="300" /></p>
 
