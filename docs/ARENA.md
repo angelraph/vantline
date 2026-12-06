@@ -48,9 +48,7 @@ The house sniper waits so a person always has a few seconds to beat it.
 
 ## Reading the numbers
 
-Each round's `final` record has the totals. `/api/arena` adds them up across recent rounds:
-
-Every round in `last` links to its final record, and every snipe on the Rewind page links to its trade.
+Each round's `final` record has the totals, and `/api/arena` adds them up across recent rounds. Every round in `last` links to its final record, and every snipe on the Rewind page links to its trade.
 
 ## First result
 
