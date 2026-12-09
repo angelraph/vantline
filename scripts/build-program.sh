@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the ScoreFeed program + IDL inside WSL. Build output goes to the Linux filesystem
 # (much faster than /mnt/c), then artifacts are copied back into target/.
-#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/Users/Admin/Desktop/Meridian -- bash scripts/build-program.sh
+#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /path/to/vantline -- bash scripts/build-program.sh
 source "$(dirname "$0")/wsl-env.sh"
 REPO="$(pwd)"
 WORK="$HOME/vantline-build"

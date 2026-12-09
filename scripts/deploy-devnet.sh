@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Deploy ScoreFeed to devnet with the WSL default wallet.
-#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /mnt/c/Users/Admin/Desktop/Meridian -- bash scripts/deploy-devnet.sh
+#   MSYS_NO_PATHCONV=1 wsl -d Ubuntu-24.04 --cd /path/to/vantline -- bash scripts/deploy-devnet.sh
 source "$(dirname "$0")/wsl-env.sh"
 solana config set --url devnet >/dev/null
 solana balance
